@@ -13,7 +13,7 @@ export function readSession(): AppSession | null {
   const mode = params.get("mode");
   if (code && token && (mode === "teacher" || mode === "participant")) {
     const session = { code, token, mode } satisfies AppSession;
-    saveSession(session, false);
+    saveSession(session);
     return session;
   }
 

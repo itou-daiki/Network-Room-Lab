@@ -53,13 +53,9 @@ function deviceLabel(id: string): string {
 
 function Brand() {
   return (
-    <span className="brand room-brand">
-      <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
-      <span className="brand-copy">
-        <span className="brand-title"><b>Network Room</b><small>LAB</small></span>
-        <span className="brand-credit">Created by Dit-Lab,（Daiki ITO）</span>
-      </span>
-    </span>
+    <a className="dit-link" href="https://dit-lab.jp/" target="_blank" rel="noopener noreferrer">
+      <img src="/dit-lab.png" alt="DIT-Lab" />
+    </a>
   );
 }
 
@@ -655,6 +651,7 @@ function TeacherPanel({ snapshot, busy, act, session }: SharedPanelProps & { ses
 export function RoomPage({ session, onLeave }: RoomPageProps) {
   const { snapshot, connectionStatus, error, busy, act, dismissError } = useRoom(session);
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
   const [practiceCompleted, setPracticeCompleted] = useState<Set<PracticeMilestone>>(() => new Set());
   const [rolePracticeCompleted, setRolePracticeCompleted] = useState<Set<CoreRoleId>>(() => new Set());
   const practiceStorageKey = snapshot?.viewer.participantId ? `network-room-lab:practice:${snapshot.room.code}:${snapshot.viewer.participantId}` : undefined;
@@ -685,7 +682,13 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
   }
 
   const copyCode = async () => {
-    await navigator.clipboard.writeText(snapshot.room.code);
+    try {
+      await navigator.clipboard.writeText(snapshot.room.code);
+      setCopyError(false);
+    } catch {
+      setCopyError(true);
+      return;
+    }
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1500);
   };
@@ -731,8 +734,10 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
       <LearningTargetSummary snapshot={snapshot} />
       <PhaseStepper snapshot={snapshot} />
       <LearningCoach lead={nextAction} />
+      {snapshot.viewer.kind === "teacher" && <TeacherPanel snapshot={snapshot} busy={busy} act={act} session={session} />}
       {snapshot.room.phase !== "ROLES" && <LearningRouteMap activeNodeId={activeRouteNode} focus={routeFocus} target={snapshot.room.learningTarget} />}
       {isSolo && snapshot.room.phase !== "ROLES" && <SoloProgressControls snapshot={snapshot} busy={busy} act={act} practiceCompleted={practiceCompleted} rolePracticeCompleted={rolePracticeCompleted} />}
+      {copyError && <div className="room-error" role="alert">コピーできませんでした。部屋コードは {snapshot.room.code} です。<button onClick={() => setCopyError(false)}>閉じる</button></div>}
       {error && <div className="room-error" role="alert"><span>!</span>{error}<button onClick={dismissError}>閉じる</button></div>}
 
       <main className={`room-grid ${focusedRolePractice ? "focused-learning" : focusedSoloPhase ? "guided-learning" : ""}`}>
@@ -788,12 +793,11 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
             <ParticipantsPanel snapshot={snapshot} />
             <EventPanel snapshot={snapshot} />
             <GlossaryPanel target={snapshot.room.learningTarget} />
-            {snapshot.viewer.kind === "teacher" && <TeacherPanel snapshot={snapshot} busy={busy} act={act} session={session} />}
           </>
         )}
       </main>
 
-      <footer className="room-footer"><span>Network Room Lab · Created by Dit-Lab,（Daiki ITO）</span><span>学習用ネットワークシミュレーション <i className={connectionStatus} /></span></footer>
+      <footer className="room-footer"><span>Network Room Lab · DIT-Lab（Daiki ITO）</span><span>学習用ネットワークシミュレーション <i className={connectionStatus} /></span></footer>
     </div>
   );
 }

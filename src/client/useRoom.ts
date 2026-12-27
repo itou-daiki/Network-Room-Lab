@@ -20,7 +20,7 @@ export function useRoom(session: AppSession) {
     try {
       const next = await getSnapshot(session.code, session.token);
       if (aliveRef.current) {
-        setSnapshot(next);
+        setSnapshot((current) => current && current.room.version > next.room.version ? current : next);
         setError(null);
       }
       return next;
@@ -42,21 +42,19 @@ export function useRoom(session: AppSession) {
       socketRef.current = socket;
 
       socket.addEventListener("open", () => {
+        if (socket !== socketRef.current) return;
         reconnectAttemptRef.current = 0;
         setConnectionStatus("online");
       });
       socket.addEventListener("message", (event) => {
+        if (socket !== socketRef.current) return;
         try {
           const message = JSON.parse(String(event.data)) as SocketServerMessage;
           if (message.type === "SNAPSHOT") {
-            setSnapshot(message.snapshot);
+            setSnapshot((current) => current && current.room.version > message.snapshot.room.version ? current : message.snapshot);
             setError(null);
           } else if (message.type === "ROOM_UPDATED") {
-            setSnapshot((current) => {
-              if (!current || message.roomVersion <= current.room.version) return current;
-              void refresh().catch(() => undefined);
-              return current;
-            });
+            void refresh().catch(() => undefined);
           } else if (message.type === "PRESENCE") {
             setSnapshot((current) =>
               current
@@ -81,14 +79,14 @@ export function useRoom(session: AppSession) {
         }
       });
       socket.addEventListener("close", () => {
-        if (!aliveRef.current) return;
+        if (!aliveRef.current || socket !== socketRef.current) return;
         setConnectionStatus("offline");
         const attempt = reconnectAttemptRef.current + 1;
         reconnectAttemptRef.current = attempt;
         const delay = Math.min(10_000, 750 * 2 ** Math.min(attempt, 4));
         reconnectTimerRef.current = window.setTimeout(connect, delay);
       });
-      socket.addEventListener("error", () => setConnectionStatus("offline"));
+      socket.addEventListener("error", () => { if (socket === socketRef.current) setConnectionStatus("offline"); });
     };
 
     connect();
@@ -104,6 +102,7 @@ export function useRoom(session: AppSession) {
       window.clearInterval(pingTimer);
       if (reconnectTimerRef.current !== null) window.clearTimeout(reconnectTimerRef.current);
       socketRef.current?.close(1000, "page changed");
+      socketRef.current = null;
     };
   }, [refresh, session.code, session.token]);
 

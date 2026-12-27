@@ -1,3 +1,4 @@
+import { actionEnvelopeSchema } from "./actions";
 import { timingSafeEqual } from "node:crypto";
 
 import { DurableObject } from "cloudflare:workers";
@@ -194,6 +195,12 @@ function participantFromRow(row: ParticipantRow): ParticipantPublic {
   };
 }
 
+function learnerEvent(event: RoomEvent): RoomEvent {
+  if (event.type !== "INJECT_FAULT" && event.type !== "CLEAR_FAULT") return event;
+  const summary = event.type === "INJECT_FAULT" ? "通信に障害が発生しました" : "障害を修復しました";
+  return { ...event, summary, payload: {} };
+}
+
 function eventFromRow(row: EventRow): RoomEvent {
   return {
     id: row.id,
@@ -354,6 +361,9 @@ export class RoomDurableObject extends DurableObject<Env> {
   }
 
   async join(displayNameInput: string): Promise<JoinResult> {
+    const participantToken = randomToken();
+    const tokenHash = await sha256Hex(participantToken);
+    // Check availability and commit without yielding to a concurrent join.
     const room = this.loadRoom();
     if (Date.parse(room.expiresAt) <= Date.now()) throw new Error("GONE: この部屋の有効期限は終了しました。");
 
@@ -362,8 +372,6 @@ export class RoomDurableObject extends DurableObject<Env> {
     if (this.loadParticipants().length >= room.capacity) throw new Error("CONFLICT: この部屋は定員に達しています。");
 
     const participantId = `p_${crypto.randomUUID()}`;
-    const participantToken = randomToken();
-    const tokenHash = await sha256Hex(participantToken);
     const joinedAt = nowIso();
     const usedRoles = new Set(this.loadParticipants().map((participant) => participant.role));
     const role = ROLE_ORDER.find((candidate) => !usedRoles.has(candidate)) ?? "OBSERVER";
@@ -400,7 +408,7 @@ export class RoomDurableObject extends DurableObject<Env> {
   }
 
   async getEvents(token: string, afterEventId: number): Promise<RoomEvent[]> {
-    await this.authorizeToken(token);
+    const viewer = await this.authorizeToken(token);
     return this.ctx.storage.sql
       .exec<EventRow>(
         `SELECT id, room_version, type, actor, summary, payload_json, created_at
@@ -408,7 +416,8 @@ export class RoomDurableObject extends DurableObject<Env> {
         Math.max(0, afterEventId),
       )
       .toArray()
-      .map(eventFromRow);
+      .map(eventFromRow)
+      .map((event) => viewer.kind === "teacher" ? event : learnerEvent(event));
   }
 
   async exportRoom(token: string): Promise<RoomExportData> {
@@ -477,10 +486,12 @@ export class RoomDurableObject extends DurableObject<Env> {
       }
 
       if (input.type !== "ACTION") throw new Error("未対応のメッセージです。");
-      const result = this.applyActionAsViewer(attachment.viewer, {
+      const envelope = actionEnvelopeSchema.safeParse({
         roomVersion: input.roomVersion,
         action: input.action,
       });
+      if (!envelope.success) throw new Error("操作の形式が正しくありません。");
+      const result = this.applyActionAsViewer(attachment.viewer, envelope.data);
       socket.send(
         JSON.stringify({
           type: "ACK",
@@ -503,13 +514,19 @@ export class RoomDurableObject extends DurableObject<Env> {
 
   async webSocketClose(socket: WebSocket, code: number, reason: string): Promise<void> {
     const attachment = socket.deserializeAttachment() as SocketAttachment | null;
-    if (attachment?.viewer.participantId) this.updatePresence(attachment.viewer.participantId, "offline");
+    const id = attachment?.viewer.participantId;
+    if (id && !this.ctx.getWebSockets(id).some((other) => other !== socket && other.readyState === WebSocket.OPEN)) {
+      this.updatePresence(id, "offline");
+    }
     socket.close(code, reason);
   }
 
   async webSocketError(socket: WebSocket): Promise<void> {
     const attachment = socket.deserializeAttachment() as SocketAttachment | null;
-    if (attachment?.viewer.participantId) this.updatePresence(attachment.viewer.participantId, "offline");
+    const id = attachment?.viewer.participantId;
+    if (id && !this.ctx.getWebSockets(id).some((other) => other !== socket && other.readyState === WebSocket.OPEN)) {
+      this.updatePresence(id, "offline");
+    }
   }
 
   private applyActionAsViewer(viewerInput: ViewerContext, envelope: ActionEnvelope): ActionResult {
@@ -917,7 +934,7 @@ export class RoomDurableObject extends DurableObject<Env> {
       activeFaults: includeFaultDetails ? structuredClone(room.activeFaults) : [],
       observedSymptoms: room.activeFaults.map((fault) => fault.symptom),
       diagnostics: structuredClone(room.diagnostics),
-      latestEvents,
+      latestEvents: includeFaultDetails ? latestEvents : latestEvents.map(learnerEvent),
     };
   }
 
@@ -981,7 +998,7 @@ export class RoomDurableObject extends DurableObject<Env> {
   }
 
   private broadcastUpdate(event: RoomEvent): void {
-    this.broadcast({ type: "ROOM_UPDATED", event, roomVersion: event.roomVersion });
+    this.broadcast({ type: "ROOM_UPDATED", event: learnerEvent(event), roomVersion: event.roomVersion });
   }
 
   private broadcast(message: SocketServerMessage): void {

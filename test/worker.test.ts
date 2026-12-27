@@ -71,7 +71,7 @@ async function action(code: string, token: string, roomVersion: number, payload:
 }
 
 describe("Network Room API", () => {
-  it("stores the teacher-selected URL and a real public DNS A-record result", async () => {
+  it("stores the teacher-selected URL and the public DNS A-record response", async () => {
     const room = await createTestRoom(4, "https://example.com/network/lesson?unit=1#start");
     const state = await snapshot(room.code, room.teacherToken);
 
@@ -85,6 +85,18 @@ describe("Network Room API", () => {
     expect(state.room.learningTarget.primaryIpv4).toMatch(/^\d{1,3}(?:\.\d{1,3}){3}$/);
     expect(state.room.learningTarget.primaryIpv4).not.toBe("203.0.113.80");
     expect(state.room.devices.find((device) => device.id === "web")?.address).toBe(state.room.learningTarget.primaryIpv4);
+  });
+
+  it("rejects malformed JSON and solo rooms with extra places", async () => {
+    for (const body of ["{", JSON.stringify({
+      title: "個人演習", capacity: 2, scenario: "STANDARD_WEB_ACCESS",
+      learningMode: "SOLO", displayName: "A班", targetUrl: DEFAULT_TARGET_URL,
+    })]) {
+      const result = await SELF.fetch("http://example.com/api/rooms", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body,
+      });
+      expect(result.status).toBe(400);
+    }
   });
 
   it("accepts 2 to 6 learners per classroom room and rejects larger groups", async () => {
@@ -320,6 +332,16 @@ describe("Network Room API", () => {
 
     const learnerState = await snapshot(room.code, participant.participantToken);
     expect(learnerState.room.activeFaults).toEqual([]);
+    expect(JSON.stringify(learnerState.room.latestEvents)).not.toContain("DNS_DOWN");
+    const getHistory = async (token: string) => {
+      const result = await SELF.fetch(`http://example.com/api/rooms/${room.code}/events`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(result.status).toBe(200);
+      return result.text();
+    };
+    expect(await getHistory(participant.participantToken)).not.toContain("DNS_DOWN");
+    expect(await getHistory(room.teacherToken)).toContain("DNS_DOWN");
     expect(learnerState.room.observedSymptoms).toContain("WebサーバのIPアドレスを指定すると届きますが、Webサイト名では届きません。");
   });
 

@@ -12,6 +12,11 @@ describe("classroom room batch", () => {
     expect(requests[9]).toMatchObject({ title: "情報ネットワーク演習 10班", capacity: 4, learningMode: "CLASSROOM" });
   });
 
+  it("checks the longest numbered title before creating any room", () => {
+    expect(() => buildClassroomRoomRequests("班".repeat(77), 10, 2, DEFAULT_TARGET_URL)).toThrow("76文字");
+    expect(buildClassroomRoomRequests("班".repeat(76), 10, 2, DEFAULT_TARGET_URL)[9]?.title).toHaveLength(80);
+  });
+
   it("keeps a single room title unchanged", () => {
     expect(buildClassroomRoomRequests(" 少人数演習 ", 1, 2, DEFAULT_TARGET_URL)[0]?.title).toBe("少人数演習");
   });

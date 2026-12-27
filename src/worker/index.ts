@@ -8,6 +8,7 @@ import type {
   JoinRoomResponse,
   RoomExportData,
 } from "../shared/types";
+import { actionEnvelopeSchema } from "./actions";
 import { resolveLearningTarget } from "./learningTarget";
 export { RoomDurableObject } from "./room";
 
@@ -25,6 +26,9 @@ const createRoomSchema = z
     if (input.learningMode === "CLASSROOM" && input.capacity < MIN_CLASSROOM_GROUP_SIZE) {
       context.addIssue({ code: "custom", path: ["capacity"], message: `協働学習の定員は${MIN_CLASSROOM_GROUP_SIZE}名以上にしてください。` });
     }
+    if (input.learningMode === "SOLO" && input.capacity !== 1) {
+      context.addIssue({ code: "custom", path: ["capacity"], message: "ひとり学習の定員は1名です。" });
+    }
     if (input.learningMode === "SOLO" && !input.displayName) {
       context.addIssue({ code: "custom", path: ["displayName"], message: "ひとり学習では表示名を入力してください。" });
     }
@@ -33,59 +37,6 @@ const createRoomSchema = z
 const joinRoomSchema = z
   .object({
     displayName: z.string().trim().min(1, "表示名を入力してください。").max(32),
-  })
-  .strict();
-
-const phaseSchema = z.enum(["LOBBY", "ROLES", "TOPOLOGY", "ADDRESSING", "PROTOCOL", "DIAGNOSIS", "REFLECTION"]);
-const roleSchema = z.enum(["CLIENT_PC", "ACCESS_POINT", "L2_SWITCH", "ROUTER", "DNS_SERVER", "WEB_SERVER", "OBSERVER"]);
-const faultSchema = z.enum(["AP_DOWN", "CABLE_CUT", "BAD_GATEWAY", "DNS_DOWN", "ROUTE_MISSING", "CERT_ERROR", "WEB_DOWN"]);
-const diagnosticSchema = z.enum(["PING", "NSLOOKUP", "TRACEROUTE", "HTTPS"]);
-
-const actionSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("CHANGE_PHASE"), phase: phaseSchema }).strict(),
-  z.object({ type: z.literal("ASSIGN_ROLE"), participantId: z.string().min(1).max(80), role: roleSchema }).strict(),
-  z.object({ type: z.literal("TOGGLE_LINK"), linkId: z.string().min(1).max(80) }).strict(),
-  z
-    .object({
-      type: z.literal("CONFIGURE_INTERFACE"),
-      address: z.string().min(7).max(15),
-      prefix: z.number().int().min(1).max(30),
-      gateway: z.string().min(7).max(15),
-      dns: z.string().min(7).max(15),
-    })
-    .strict(),
-  z.object({ type: z.literal("ADVANCE_PROTOCOL"), decision: z.string().trim().min(1).max(500) }).strict(),
-  z.object({ type: z.literal("RESET_PROTOCOL") }).strict(),
-  z.object({ type: z.literal("INJECT_FAULT"), faultType: faultSchema }).strict(),
-  z.object({ type: z.literal("CLEAR_FAULT"), faultType: faultSchema.optional() }).strict(),
-  z
-    .object({
-      type: z.literal("RUN_DIAGNOSTIC"),
-      tool: diagnosticSchema,
-      target: z.string().trim().min(1).max(120),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal("SUBMIT_EXPLANATION"),
-      phase: phaseSchema,
-      text: z.string().trim().min(10).max(1000),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal("SUBMIT_REFLECTION"),
-      promptId: z.string().trim().min(1).max(80),
-      text: z.string().trim().min(10).max(3000),
-    })
-    .strict(),
-  z.object({ type: z.literal("TEACHER_MESSAGE"), text: z.string().trim().min(1).max(240) }).strict(),
-]);
-
-const actionEnvelopeSchema = z
-  .object({
-    roomVersion: z.number().int().nonnegative(),
-    action: actionSchema,
   })
   .strict();
 
@@ -106,7 +57,11 @@ async function readJson(request: Request): Promise<unknown> {
   if (!contentType.toLowerCase().includes("application/json")) {
     throw new Error("BAD_REQUEST: Content-Type は application/json を指定してください。");
   }
-  return request.json<unknown>();
+  try {
+    return await request.json<unknown>();
+  } catch {
+    throw new Error("BAD_REQUEST: JSONの形式が正しくありません。");
+  }
 }
 
 function parseWithSchema<T>(schema: z.ZodType<T>, value: unknown): T {

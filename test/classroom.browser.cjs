@@ -1,0 +1,123 @@
+// Run after building. Use the same local Worker runtime as the installed Wrangler.
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+
+const { readFileSync } = require("node:fs");
+const fromWrangler = require("node:module").createRequire(require.resolve("wrangler"));
+const { Miniflare, Response } = fromWrangler("miniflare");
+const { buildSync } = fromWrangler("esbuild");
+
+function localWorker() {
+  const bundle = buildSync({
+    entryPoints: ["src/worker/index.ts"], bundle: true, format: "esm",
+    external: ["cloudflare:workers", "node:*"], write: false,
+  });
+  return new Miniflare({
+    host: "127.0.0.1", port: 19041, compatibilityDate: "2026-07-21",
+    compatibilityFlags: ["nodejs_compat"], modules: true,
+    script: bundle.outputFiles[0].text,
+    durableObjects: { ROOMS: { className: "RoomDurableObject", useSQLite: true } },
+    outboundService(request) {
+      assert.equal(new URL(request.url).hostname, "cloudflare-dns.com");
+      return Response.json({ Status: 0, Answer: [{ type: 1, data: "93.184.216.34", TTL: 300 }] });
+    },
+    serviceBindings: {
+      ASSETS(request) {
+        const { pathname } = new URL(request.url);
+        const asset = pathname === "/" ? "/index.html" : pathname;
+        const types = { js: "text/javascript", css: "text/css", html: "text/html", png: "image/png" };
+        const type = types[asset.split(".").pop()];
+        if (!type || !/^\/(assets\/)?[a-zA-Z0-9_-]+\.\w+$/.test(asset)) return new Response(null, { status: 404 });
+        return new Response(readFileSync("dist" + asset), { headers: { "Content-Type": type } });
+      },
+    },
+  });
+}
+
+async function check() {
+  const browser = await chromium.launch();
+  const worker = localWorker();
+  const errors = [];
+  try {
+    await worker.ready;
+    const open = async (width, colorScheme) => {
+      const page = await browser.newPage({ viewport: { width, height: 860 }, colorScheme });
+      page.setDefaultTimeout(8000);
+      page.on("pageerror", (error) => errors.push(error.message));
+      await page.route("**/*", (route) =>
+        new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+      await page.goto("http://127.0.0.1:19041/");
+      return page;
+    };
+    const capture = async (page, name) => {
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      if (process.env.SCREEN_DIR) await page.screenshot({ path: process.env.SCREEN_DIR + "/room-" + name + ".png" });
+      assert.equal(overflow, 0, name);
+    };
+    const host = await open(1280, "light");
+    const learner = await open(390, "dark");
+    await capture(host, "home");
+    await capture(learner, "mobile");
+    await learner.locator(".code-input").fill("ABC");
+    await learner.locator("input[autocomplete=name]").fill("テスト班");
+    await learner.locator(".entry-submit").click();
+    await learner.getByRole("alert").waitFor();
+    await learner.locator(".code-input").fill("ZZZZZZ");
+    await learner.locator(".entry-submit").click();
+    await learner.getByRole("alert").filter({ hasText: /部屋.*(ありません|見つかりません|存在しません)/ }).waitFor();
+    await learner.getByRole("tab", { name: "ひとりで学ぶ" }).click();
+    assert.equal(await learner.getByRole("alert").count(), 0);
+    await host.getByRole("tab", { name: "先生用" }).click();
+    await host.locator("input[type=url]").fill("https://example.com/lesson");
+    await host.getByLabel("作る部屋数").selectOption("1");
+    await host.locator(".entry-submit").click();
+    const code = await host.locator(".created-room-list b").first().innerText();
+    await host.getByRole("button", { name: /先生として開く/ }).click();
+    await host.locator(".connection-badge.online").waitFor();
+    await learner.getByRole("tab", { name: "授業に参加" }).click();
+    await learner.locator(".code-input").fill(code.toLowerCase());
+    await learner.locator(".entry-submit").click();
+    await learner.locator(".connection-badge.online").waitFor();
+    await host.locator(".participant").filter({ hasText: "テスト班" }).first().waitFor();
+    await host.locator(".teacher-message input").fill("機器を確認しましょう");
+    await host.locator(".teacher-message button").click();
+    await learner.getByText("機器を確認しましょう", {exact:true}).first().waitFor();
+    await capture(host, "teacher");
+    await host.setViewportSize({ width: 390, height: 860 });
+    await host.locator("#teacher-panel").evaluate((node) => node.scrollIntoView({behavior:"instant"}));
+    await capture(host, "teacher-mobile");
+    await host.locator(".teacher-phase-buttons button").nth(1).click();
+    await learner.locator(".role-practice-panel").waitFor();
+    await capture(learner, "learner");
+    await learner.locator(".role-guided-step .role-main-action").click();
+    await learner.locator(".role-guided-step .primary-button").click();
+    await learner.getByRole("button", { name: /自分のIPアドレスをWebサーバ/ }).click();
+    await learner.locator(".role-choice-feedback.failure").waitFor();
+    await learner.getByRole("button", { name: /このPC内のARP機能/ }).click();
+    await learner.locator(".beginner-result-list").waitFor();
+    await learner.locator(".beginner-result-list").scrollIntoViewIfNeeded();
+    await capture(learner, "result");
+    await learner.reload();
+    await learner.locator(".connection-badge.online").waitFor();
+    assert.equal(await learner.locator(".teacher-panel").count(), 0);
+    await learner.getByLabel("部屋から退出").click();
+    await learner.getByRole("tab", { name: "ひとりで学ぶ" }).click();
+    await learner.locator("input[autocomplete=name]").fill("個人演習");
+    await learner.locator("input[type=url]").fill("https://example.com/lesson");
+    await learner.locator(".entry-submit").click();
+    await learner.locator(".role-practice-panel").waitFor();
+    await capture(learner, "solo");
+    await learner.setViewportSize({ width: 1280, height: 860 });
+    await learner.emulateMedia({ colorScheme: "light" });
+    await capture(learner, "solo-desktop");
+    await host.getByLabel("部屋から退出").click();
+    await host.getByRole("tab", { name: "先生用" }).click();
+    assert.equal(await host.locator(".created-room-list b").first().innerText(), code);
+    assert.deepEqual(errors, []);
+    console.log("PASS classroom, invalid code, synchronization, reload, exit, solo, teacher history");
+  } finally {
+    await browser.close();
+    await worker.dispose();
+  }
+}
+check().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -52,12 +52,13 @@ function readCreatedTeacherRooms(): CreatedTeacherRoom[] {
   }
 }
 
-const flowNodes = [
-  { id: "pc", label: "PC", sub: "名前の質問とページの要求を送る", tone: "blue" },
-  { id: "ap", label: "無線AP", sub: "質問・要求・返事を無線と有線の間で渡す", tone: "mint" },
-  { id: "l2", label: "L2スイッチ", sub: "次の機器につながる差込口へ送る", tone: "violet" },
-  { id: "router", label: "ルータ", sub: "宛先IPを見て、外部またはPC側の道を選ぶ", tone: "amber" },
-  { id: "server", label: "DNS・Webサーバ", sub: "DNSはIPを答え、Webはページを返す", tone: "rose" },
+const devices = [
+  ["PC", "サイト名を問い合わせ、ページを要求する"],
+  ["無線AP", "無線と有線の間でデータを渡す"],
+  ["L2スイッチ", "宛先の機器につながる差込口へ送る"],
+  ["ルータ", "宛先のIPアドレスを見て経路を選ぶ"],
+  ["DNSサーバ", "サイト名に対応するIPアドレスを返す"],
+  ["Webサーバ", "要求されたページのデータを返す"],
 ];
 
 export function HomePage({ onEnterRoom }: HomePageProps) {
@@ -77,9 +78,11 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     try {
+      if (mode !== "create" && !displayName.trim()) throw new Error("表示名を入力してください。");
       if (mode === "create") {
         const requests = buildClassroomRoomRequests(title, roomCount, capacity, targetUrl);
         const rooms: CreatedTeacherRoom[] = [];
@@ -134,124 +137,58 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
     }
   };
 
-  const copyRoomCodes = async () => {
-    const text = createdRooms.map((room) => `${room.title}：${room.code}（生徒の参加上限${room.capacity}人）\n学習対象：${room.learningTarget.url}\n実DNS結果：${room.learningTarget.hostname} → ${room.learningTarget.ipv4Addresses.join("、")}`).join("\n\n");
-    await navigator.clipboard.writeText(text);
-    setCopiedRoom("ALL");
-    window.setTimeout(() => setCopiedRoom(null), 1600);
-  };
-
   const copyRoomCode = async (code: string) => {
-    await navigator.clipboard.writeText(code);
-    setCopiedRoom(code);
-    window.setTimeout(() => setCopiedRoom(null), 1600);
+    const text = code === "ALL" ? createdRooms.map((room) =>
+      `${room.title}：${room.code}（生徒の参加上限${room.capacity}人）\n学習対象：${room.learningTarget.url}\n実DNS結果：${room.learningTarget.hostname} → ${room.learningTarget.ipv4Addresses.join("、")}`
+    ).join("\n\n") : code;
+    try {
+      await navigator.clipboard.writeText(text);
+      setError(null);
+      setCopiedRoom(code);
+      window.setTimeout(() => setCopiedRoom(null), 1600);
+    } catch {
+      setError("コピーできませんでした。部屋コードを選択してコピーしてください。");
+    }
   };
 
   const showingCreatedRooms = mode === "create" && createdRooms.length > 0 && !showCreationForm;
 
   return (
-    <main className="landing-shell bg-dodger-50 text-slate-900">
-      <nav className="landing-nav" aria-label="メインナビゲーション">
-        <a className="brand" href="/" aria-label="Network Room Lab トップ">
-          <span className="brand-mark" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </span>
-          <span className="brand-copy">
-            <span className="brand-title">
-              <b>Network Room</b>
-              <small>LAB</small>
-            </span>
-            <span className="brand-credit">Created by Dit-Lab,（Daiki ITO）</span>
-          </span>
+    <main className="landing-shell">
+      <header className="landing-nav">
+        <div>
+          <h1>Network Room Lab</h1>
+          <p>Webページを表示するまでの通信を体験</p>
+        </div>
+        <a className="dit-link" href="https://dit-lab.jp/" target="_blank" rel="noopener noreferrer">
+          <img src="/dit-lab.png" alt="DIT-Lab" />
         </a>
-        <div className="nav-context">
-          <span className="status-dot" />
-          はじめてのネットワーク学習
-        </div>
-      </nav>
+      </header>
 
-      <section className="hero-section">
-        <div className="hero-copy">
-          <p className="eyebrow"><span>●</span> はじめてでも安心のネットワーク体験</p>
-          <h1>
-            <span className="hero-title-line">通信のしくみを、</span>
-            <span className="hero-title-line hero-title-accent">ひとりでも、</span>
-            <span className="hero-title-line hero-title-accent">チームでも。</span>
-          </h1>
-          <p className="hero-lead">
-            今回のゴールは「指定したWebページが表示されるまでの通信を確かめる」ことです。
-            むずかしい設定を暗記せず、ページが表示されるまでの6つの機器の仕事を順番に確かめます。
-          </p>
-          <div className="beginner-promise" role="note" aria-label="初めて利用する方へ">
-            <span aria-hidden="true">✓</span>
-            <div><b>初めてでも大丈夫です</b><p>分からない言葉は画面の中で説明します。失敗しても、何度でもやり直せます。</p></div>
-          </div>
-          <section className="hero-facts" aria-labelledby="learning-flow-title">
-            <p id="learning-flow-title">このアプリでの学び方</p>
-            <ol>
-              <li><span>1</span><div><b>案内を読む</b><small>画面に表示される「次にやること」を確認します。</small></div></li>
-              <li><span>2</span><div><b>役割を体験する</b><small>PCやルータなどの機器になって考えます。</small></div></li>
-              <li><span>3</span><div><b>操作して確かめる</b><small>選んだ操作の結果と、その理由を確認します。</small></div></li>
-            </ol>
-          </section>
-        </div>
-
-        <div className="entry-card">
+      <section className="entry-layout">
+        <div>
           <div className="entry-tabs" role="tablist" aria-label="参加方法">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "join"}
-              className={mode === "join" ? "active" : ""}
-              onClick={() => setMode("join")}
-            >
-              授業に参加
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "solo"}
-              className={mode === "solo" ? "active" : ""}
-              onClick={() => setMode("solo")}
-            >
-              ひとりで学ぶ
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "create"}
-              className={mode === "create" ? "active" : ""}
-              onClick={() => setMode("create")}
-            >
-              先生用
-            </button>
+            {(["join", "solo", "create"] as const).map((tab) => (
+              <button
+                type="button"
+                role="tab"
+                key={tab}
+                disabled={busy}
+                aria-selected={mode === tab}
+                onClick={() => { setMode(tab); setError(null); }}
+              >
+                {{ join: "授業に参加", solo: "ひとりで学ぶ", create: "先生用" }[tab]}
+              </button>
+            ))}
           </div>
 
           <form onSubmit={submit} className="entry-form">
             <div className="entry-heading">
-              <span className="step-chip">{mode === "join" ? "参加" : mode === "solo" ? "ひとり学習" : "作成"}</span>
               <div>
                 <h2>{mode === "join" ? "授業の部屋に入る" : mode === "solo" ? "自分のペースで始める" : showingCreatedRooms ? `${createdRooms.length}部屋を作成しました` : "班ごとの部屋を一括で作る"}</h2>
                 <p>{mode === "join" ? "先生から教えてもらった6文字のコードを入力します。" : mode === "solo" ? "表示したいWebページを自分で選び、ページが表示されるまでの6つの機器の仕事を順番に体験します。" : showingCreatedRooms ? "班ごとに部屋コードを伝えます。先生は一覧から各部屋へ入れます。" : "1回の操作で1〜10部屋を作れます。各部屋は2〜6人の班で利用できます。"}</p>
               </div>
             </div>
-
-            {mode === "join" && (
-              <ol className="join-steps" aria-label="参加までの手順">
-                <li><span>1</span>部屋コードを入力</li>
-                <li><span>2</span>表示名を入力</li>
-                <li><span>3</span>参加ボタンを押す</li>
-              </ol>
-            )}
-
-            {mode === "solo" && (
-              <div className="solo-intro" role="note">
-                <b>先生や部屋コードは不要です</b>
-                <span>下で見たいWebページを選びます。始めた後は、画面が次の操作を一つずつ案内します。</span>
-              </div>
-            )}
 
             {mode === "join" ? (
               <>
@@ -264,7 +201,7 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
                     maxLength={6}
                     placeholder="A7K9QP"
                     value={roomCode}
-                    onChange={(event) => setRoomCode(event.target.value.toUpperCase().replace(/[^A-Z2-9]/g, ""))}
+                    onChange={(event) => setRoomCode(event.target.value.normalize("NFKC").toUpperCase().replace(/[^A-Z2-9]/g, ""))}
                     required
                   />
                 </label>
@@ -319,8 +256,8 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
                   <div><b>参加者には6文字の部屋コードだけを伝えます</b><p>先生用の情報は、このブラウザーだけに保存しています。下の「先生として開く」から各班の進み具合を確認できます。</p></div>
                 </div>
                 <div className="created-rooms-actions">
-                  <button type="button" className="primary-button" onClick={() => void copyRoomCodes()}>{copiedRoom === "ALL" ? "✓ コピーしました" : "全部屋のコードをまとめてコピー"}</button>
-                  <button type="button" className="secondary-button" onClick={() => setShowCreationForm(true)}>別の部屋を作る</button>
+                  <button type="button" className="primary-button" onClick={() => void copyRoomCode("ALL")}>{copiedRoom === "ALL" ? "✓ コピーしました" : "全部屋のコードをまとめてコピー"}</button>
+                  <button type="button" className="secondary-button" onClick={() => { setShowCreationForm(true); setError(null); }}>別の部屋を作る</button>
                 </div>
                 <div className="created-room-list">
                   {createdRooms.map((room, index) => (
@@ -337,7 +274,7 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
               </section>
             ) : (
               <>
-                {createdRooms.length > 0 && <button type="button" className="previous-room-list" onClick={() => setShowCreationForm(false)}>← 前回作成した{createdRooms.length}部屋の一覧へ戻る</button>}
+                {createdRooms.length > 0 && <button type="button" className="previous-room-list" disabled={busy} onClick={() => { setShowCreationForm(false); setError(null); }}>← 前回作成した{createdRooms.length}部屋の一覧へ戻る</button>}
                 <label>
                   授業名
                   <input
@@ -382,57 +319,22 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
             {!showingCreatedRooms && <button className="primary-button entry-submit" disabled={busy}>
               {busy ? mode === "create" ? `${createProgress} / ${roomCount}部屋を作成中…` : mode === "solo" ? "DNSを確認して学習を準備しています…" : "接続しています…" : mode === "join" ? "この部屋に参加する" : mode === "solo" ? "このURLでひとり学習を始める" : `${roomCount}部屋を一括作成する`}
             </button>}
-            <p className="privacy-note">個人アカウントは不要です。入力した表示名は、この学習画面の中だけで使用します。</p>
+            <p className="privacy-note">{mode === "create" ? "部屋の有効期限は作成から30日間です。" : "表示名には先生の指示に従って、班名や番号などを使いましょう。"}</p>
           </form>
         </div>
-      </section>
-
-      <section className="flow-showcase" aria-labelledby="flow-title">
-        <div className="section-kicker">みんなでつなぐ通信の道</div>
-        <div className="flow-title-row">
-          <div>
-            <h2 id="flow-title">PCの質問と要求がサーバへ届き、答えとページのデータがPCへ戻ります。</h2>
-            <p>行きは「IPアドレスを教えて」「ページをください」を送り、帰りはIPアドレスの答えとページのデータを受け取ります。一人で6つの機器を順番に担当することも、仲間と分担することもできます。</p>
-          </div>
-          <span className="live-pill"><i /> みんなの画面が同時に更新</span>
-        </div>
-        <div className="landing-network" aria-label="PCからサーバまでの仮想ネットワーク">
-          {flowNodes.map((node, index) => (
-            <div className="landing-node-wrap" key={node.id}>
-              <div className={`landing-node tone-${node.tone}`}>
-                <span className="node-number">0{index + 1}</span>
-                <b>{node.label}</b>
-                <small>{node.sub}</small>
-              </div>
-              {index < flowNodes.length - 1 && (
-                <div className="packet-link" aria-hidden="true"><i /></div>
-              )}
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="principles-grid" aria-label="学びの特徴">
-        <article>
-          <span>01</span>
-          <h3>まずは「見る」</h3>
-          <p>自分の担当機器に届いた情報を、やさしい説明と図で確認します。</p>
-        </article>
-        <article>
-          <span>02</span>
-          <h3>役割を変えて「考える」</h3>
-          <p>ひとりなら全機器を順番に、授業なら仲間と情報を持ち寄って考えます。</p>
-        </article>
-        <article>
-          <span>03</span>
-          <h3>操作して「確かめる」</h3>
-          <p>失敗しても大丈夫。診断ツールと操作履歴を使って、理由を一緒に見つけます。</p>
-        </article>
+        <aside className="device-guide">
+          <h2>通信を支える6つの機器</h2>
+          <p>PCから、まずDNSサーバにIPアドレスを問い合わせます。次に、そのアドレスを使ってWebサーバにページを要求します。</p>
+          <dl>
+            {devices.map(([device, task]) => (
+              <div key={device}><dt>{device}</dt><dd>{task}</dd></div>
+            ))}
+          </dl>
+        </aside>
       </section>
 
       <footer className="landing-footer">
-        <span>Network Room Lab / NRL-SD-001</span>
-        <span>部屋作成時に指定したホスト名を実際にDNSへ問い合わせます。Webページ本体の通信は学習用モデルで再現します。</span>
+        部屋の作成時にホスト名をDNSへ問い合わせます。Webページ本体の通信は教材内で再現します。
       </footer>
     </main>
   );

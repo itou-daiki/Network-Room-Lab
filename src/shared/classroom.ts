@@ -22,6 +22,9 @@ export function buildClassroomRoomRequests(
   if (!Number.isInteger(capacity) || capacity < MIN_CLASSROOM_GROUP_SIZE || capacity > MAX_CLASSROOM_GROUP_SIZE) {
     throw new Error(`1部屋の定員は${MIN_CLASSROOM_GROUP_SIZE}〜${MAX_CLASSROOM_GROUP_SIZE}人で指定してください。`);
   }
+  const suffixLength = roomCount === 1 ? 0 : ` ${roomCount}班`.length;
+  const limit = 80 - suffixLength;
+  if (baseTitle.trim().length > limit) throw new Error(`授業名は${limit}文字以内で入力してください。`);
   if (!targetUrl.trim()) throw new Error("学習対象URLを入力してください。");
 
   return Array.from({ length: roomCount }, (_, index) => ({
