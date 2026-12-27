@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 import { MAX_CLASSROOM_GROUP_SIZE, MIN_CLASSROOM_GROUP_SIZE } from "../shared/classroom";
+import { unavailableLegacyTarget } from "../shared/learningTarget";
+import { MAX_GROUP_NUMBER } from "../shared/quiz";
 import type {
   ActionEnvelope,
   ApiErrorBody,
@@ -15,10 +17,10 @@ export { RoomDurableObject } from "./room";
 const createRoomSchema = z
   .object({
     title: z.string().trim().min(1, "授業名を入力してください。").max(80),
-    capacity: z.number().int().min(1).max(MAX_CLASSROOM_GROUP_SIZE, `定員は最大${MAX_CLASSROOM_GROUP_SIZE}名です。`),
+    capacity: z.number().int().min(1).max(100),
     scenario: z.literal("STANDARD_WEB_ACCESS"),
-    learningMode: z.enum(["CLASSROOM", "SOLO"]).default("CLASSROOM"),
-    targetUrl: z.string().trim().min(1, "学習対象URLを入力してください。").max(2048, "学習対象URLが長すぎます。"),
+    learningMode: z.enum(["CLASSROOM", "SOLO", "QUIZ"]).default("CLASSROOM"),
+    targetUrl: z.string().trim().min(1, "学習対象URLを入力してください。").max(2048, "学習対象URLが長すぎます。").optional(),
     displayName: z.string().trim().min(1, "表示名を入力してください。").max(32).optional(),
   })
   .strict()
@@ -29,6 +31,12 @@ const createRoomSchema = z
     if (input.learningMode === "SOLO" && input.capacity !== 1) {
       context.addIssue({ code: "custom", path: ["capacity"], message: "ひとり学習の定員は1名です。" });
     }
+    if (input.learningMode === "CLASSROOM" && input.capacity > MAX_CLASSROOM_GROUP_SIZE) {
+      context.addIssue({ code: "custom", path: ["capacity"], message: `協働学習の定員は最大${MAX_CLASSROOM_GROUP_SIZE}名です。` });
+    }
+    if (input.learningMode !== "QUIZ" && !input.targetUrl) {
+      context.addIssue({ code: "custom", path: ["targetUrl"], message: "学習対象URLを入力してください。" });
+    }
     if (input.learningMode === "SOLO" && !input.displayName) {
       context.addIssue({ code: "custom", path: ["displayName"], message: "ひとり学習では表示名を入力してください。" });
     }
@@ -37,6 +45,7 @@ const createRoomSchema = z
 const joinRoomSchema = z
   .object({
     displayName: z.string().trim().min(1, "表示名を入力してください。").max(32),
+    group: z.number().int().min(0).max(MAX_GROUP_NUMBER).default(0),
   })
   .strict();
 
@@ -153,13 +162,20 @@ function exportCsv(data: RoomExportData): string {
       explanation.submittedAt,
       explanation.text,
     ]),
+    [],
+    ["participantId", "groupAtAnswer", "questionId", "choiceIndex", "correct", "answeredAt"],
+    ...data.quizAnswers.map((answer) => [
+      answer.participantId, answer.group, answer.questionId, answer.choiceIndex, Number(answer.correct), answer.answeredAt,
+    ]),
   ];
   return `\uFEFF${lines.map((line) => line.map(csvCell).join(",")).join("\r\n")}`;
 }
 
 async function createRoom(request: Request, env: Env): Promise<Response> {
   const body = parseWithSchema(createRoomSchema, await readJson(request));
-  const learningTarget = await resolveLearningTarget(body.targetUrl);
+  const learningTarget = body.learningMode === "QUIZ"
+    ? { ...unavailableLegacyTarget(), resolver: "知識確認（DNS問い合わせなし）" }
+    : await resolveLearningTarget(body.targetUrl!);
   const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
   for (let attempt = 0; attempt < 6; attempt += 1) {
@@ -193,7 +209,7 @@ async function handleRoomRoute(
 
   if (subroute === "join" && method === "POST") {
     const body = parseWithSchema(joinRoomSchema, await readJson(request));
-    const result = await stub.join(body.displayName);
+    const result = await stub.join(body.displayName, body.group);
     const response: JoinRoomResponse = result;
     return json(response, { status: 201 });
   }

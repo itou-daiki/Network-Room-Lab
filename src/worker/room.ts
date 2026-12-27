@@ -6,6 +6,7 @@ import { DurableObject } from "cloudflare:workers";
 import { MAX_CLASSROOM_GROUP_SIZE, MIN_CLASSROOM_GROUP_SIZE } from "../shared/classroom";
 import { unavailableLegacyTarget } from "../shared/learningTarget";
 import { faultDetails, simulateDiagnostic, validateInterfaceConfig } from "../shared/network";
+import { defaultQuizState, isValidGroupNumber, findQuestion, participantScore, groupScore, allGroupScores, QUIZ_QUESTIONS, type QuizState, type QuizAnswer } from "../shared/quiz";
 import {
   DEFAULT_LINKS,
   DEVICES,
@@ -64,6 +65,7 @@ interface StoredRoom {
   protocolIndex: number;
   activeFaults: ActiveFault[];
   diagnostics: DiagnosticResult[];
+  quiz: QuizState;
 }
 
 interface ParticipantRow {
@@ -71,6 +73,7 @@ interface ParticipantRow {
   id: string;
   display_name: string;
   role: RoleId;
+  group_number: number;
   token_hash: string;
   connection_state: "online" | "offline";
   joined_at: string;
@@ -115,6 +118,7 @@ interface JoinResult {
   participantId: string;
   participantToken: string;
   role: RoleId;
+  group: number;
 }
 
 interface InitInput {
@@ -130,7 +134,7 @@ interface InitInput {
 }
 
 interface ActionResult {
-  event: RoomEvent;
+  event?: RoomEvent;
   roomVersion: number;
 }
 
@@ -188,6 +192,7 @@ function participantFromRow(row: ParticipantRow): ParticipantPublic {
   return {
     id: row.id,
     displayName: row.display_name,
+    group: row.group_number,
     role: row.role,
     connectionState: row.connection_state,
     joinedAt: row.joined_at,
@@ -269,8 +274,26 @@ export class RoomDurableObject extends DurableObject<Env> {
         state_json TEXT NOT NULL,
         created_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS quiz_answers (
+        participant_id TEXT NOT NULL,
+        question_id TEXT NOT NULL,
+        choice_index INTEGER NOT NULL,
+        correct INTEGER NOT NULL,
+        answered_at TEXT NOT NULL,
+        PRIMARY KEY (participant_id, question_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_quiz_answers_question ON quiz_answers(question_id);
       INSERT OR IGNORE INTO _sql_schema_migrations (id) VALUES (1);
+      INSERT OR IGNORE INTO _sql_schema_migrations (id) VALUES (2);
     `);
+    const version = this.ctx.storage.sql.exec<{ version: number }>("SELECT MAX(id) AS version FROM _sql_schema_migrations").one().version;
+    if (version < 3) {
+      this.ctx.storage.transactionSync(() => {
+        this.ctx.storage.sql.exec("ALTER TABLE participants ADD COLUMN group_number INTEGER NOT NULL DEFAULT 0");
+        this.ctx.storage.sql.exec("ALTER TABLE quiz_answers ADD COLUMN group_number INTEGER NOT NULL DEFAULT 0");
+        this.ctx.storage.sql.exec("INSERT INTO _sql_schema_migrations (id) VALUES (3)");
+      });
+    }
   }
 
   async initialize(input: InitInput): Promise<{
@@ -297,6 +320,7 @@ export class RoomDurableObject extends DurableObject<Env> {
       capacity:
         input.learningMode === "SOLO"
           ? 1
+          : input.learningMode === "QUIZ" ? Math.min(100, Math.max(1, input.capacity))
           : Math.min(MAX_CLASSROOM_GROUP_SIZE, Math.max(MIN_CLASSROOM_GROUP_SIZE, input.capacity)),
       createdAt,
       expiresAt: input.expiresAt,
@@ -304,6 +328,7 @@ export class RoomDurableObject extends DurableObject<Env> {
       teacherMessage:
         input.learningMode === "SOLO"
           ? "青い案内を上から順に進めます。今は表示されている1つだけを見れば大丈夫です。"
+          : input.learningMode === "QUIZ" ? "班を選んで入室し、知識確認の開始を待ってください。一人で考えて最初の回答を確かめます。"
           : "まずは自分の担当機器が見られる情報を確認しましょう。",
       learningTarget: structuredClone(input.learningTarget),
       links: structuredClone(DEFAULT_LINKS),
@@ -316,6 +341,7 @@ export class RoomDurableObject extends DurableObject<Env> {
       protocolIndex: 0,
       activeFaults: [],
       diagnostics: [],
+      quiz: defaultQuizState(),
     };
 
     this.ctx.storage.transactionSync(() => {
@@ -329,7 +355,7 @@ export class RoomDurableObject extends DurableObject<Env> {
         room.version,
         "ROOM_CREATED",
         "teacher",
-        input.learningMode === "SOLO" ? "ひとり学習を開始しました" : "実験ルームを作成しました",
+        input.learningMode === "SOLO" ? "ひとり学習を開始しました" : input.learningMode === "QUIZ" ? "知識確認の部屋を作成しました" : "実験ルームを作成しました",
         JSON.stringify({ title: room.title, capacity: room.capacity, learningMode: room.learningMode, targetUrl: room.learningTarget.url, targetHostname: room.learningTarget.hostname, targetIpv4: room.learningTarget.primaryIpv4 }),
         createdAt,
       );
@@ -360,7 +386,7 @@ export class RoomDurableObject extends DurableObject<Env> {
     };
   }
 
-  async join(displayNameInput: string): Promise<JoinResult> {
+  async join(displayNameInput: string, group = 0): Promise<JoinResult> {
     const participantToken = randomToken();
     const tokenHash = await sha256Hex(participantToken);
     // Check availability and commit without yielding to a concurrent join.
@@ -369,37 +395,39 @@ export class RoomDurableObject extends DurableObject<Env> {
 
     const displayName = displayNameInput.trim().replace(/\s+/g, " ").slice(0, 32);
     if (displayName.length < 1) throw new Error("BAD_REQUEST: 表示名を入力してください。");
+    if (!isValidGroupNumber(group) || (room.learningMode === "QUIZ" && group === 0)) throw new Error("BAD_REQUEST: 班番号は1以上の安全な整数で入力してください。");
     if (this.loadParticipants().length >= room.capacity) throw new Error("CONFLICT: この部屋は定員に達しています。");
 
     const participantId = `p_${crypto.randomUUID()}`;
     const joinedAt = nowIso();
     const usedRoles = new Set(this.loadParticipants().map((participant) => participant.role));
-    const role = ROLE_ORDER.find((candidate) => !usedRoles.has(candidate)) ?? "OBSERVER";
+    const role = room.learningMode === "QUIZ" ? "OBSERVER" : ROLE_ORDER.find((candidate) => !usedRoles.has(candidate)) ?? "OBSERVER";
     const nextRoom = { ...room, version: room.version + 1 };
 
     const event = this.commitEvent(
       nextRoom,
       "JOIN_ROOM",
       participantId,
-      `${displayName}さんが${roleDefinition(role).shortLabel}担当として参加しました`,
-      { participantId, displayName, role },
+      room.learningMode === "QUIZ" ? `${displayName}さんが${group}班で参加しました` : `${displayName}さんが${roleDefinition(role).shortLabel}担当として参加しました`,
+      { participantId, displayName, role, group },
       () => {
         this.ctx.storage.sql.exec(
           `INSERT INTO participants
-           (id, display_name, role, token_hash, connection_state, joined_at, last_seen_at)
-           VALUES (?, ?, ?, ?, 'offline', ?, ?)`,
+           (id, display_name, role, token_hash, connection_state, joined_at, last_seen_at, group_number)
+           VALUES (?, ?, ?, ?, 'offline', ?, ?, ?)`,
           participantId,
           displayName,
           role,
           tokenHash,
           joinedAt,
           joinedAt,
+          group,
         );
       },
     );
     this.broadcastUpdate(event);
 
-    return { code: room.code, participantId, participantToken, role };
+    return { code: room.code, participantId, participantToken, role, group };
   }
 
   async getSnapshot(token: string): Promise<RoomSnapshot> {
@@ -429,13 +457,13 @@ export class RoomDurableObject extends DurableObject<Env> {
     const reflections = this.loadReflections();
     const explanations = this.loadExplanations();
     const { latestEvents: _latestEvents, ...roomWithoutEvents } = this.publicRoom(room, participants, [], true);
-    return { room: roomWithoutEvents, events, reflections, explanations };
+    return { room: roomWithoutEvents, events, reflections, explanations, quizAnswers: this.loadQuizAnswers() };
   }
 
   async applyAction(token: string, envelope: ActionEnvelope): Promise<ActionResult> {
     const viewer = await this.authorizeToken(token);
     const result = this.applyActionAsViewer(viewer, envelope);
-    this.broadcastUpdate(result.event);
+    if (result.event) this.broadcastUpdate(result.event);
     return result;
   }
 
@@ -499,7 +527,7 @@ export class RoomDurableObject extends DurableObject<Env> {
           roomVersion: result.roomVersion,
         } satisfies SocketServerMessage),
       );
-      this.broadcastUpdate(result.event);
+      if (result.event) this.broadcastUpdate(result.event);
     } catch (error) {
       const room = this.loadRoomOrNull();
       socket.send(
@@ -531,7 +559,10 @@ export class RoomDurableObject extends DurableObject<Env> {
 
   private applyActionAsViewer(viewerInput: ViewerContext, envelope: ActionEnvelope): ActionResult {
     const room = this.loadRoom();
-    if (envelope.roomVersion !== room.version) {
+    const independentAnswer = envelope.action?.type === "ANSWER_QUIZ" && room.learningMode === "QUIZ"
+      && room.quiz.status === "running" && Number.isInteger(envelope.roomVersion)
+      && envelope.roomVersion >= (room.quiz.startedVersion ?? room.version) && envelope.roomVersion <= room.version;
+    if (envelope.roomVersion !== room.version && !independentAnswer) {
       throw new Error(`CONFLICT: 状態が更新されています。最新版（version ${room.version}）を取得してください。`);
     }
 
@@ -541,13 +572,61 @@ export class RoomDurableObject extends DurableObject<Env> {
 
     const nextRoom: StoredRoom = structuredClone(room);
     nextRoom.version += 1;
-    const actor = viewer.participantId ?? "teacher";
+    const actor = room.learningMode === "QUIZ" && viewer.kind !== "teacher" ? "participant" : viewer.participantId ?? "teacher";
     let eventType: string = action.type;
     let summary: string = action.type;
     let payload: Record<string, JsonValue> = {};
     let extraWrite: (() => void) | undefined;
 
     switch (action.type) {
+      case "START_QUIZ": {
+        if (room.quiz.status !== "idle") throw new Error("CONFLICT: 既に開始しています。やり直す場合は回答を初期化してください。");
+        nextRoom.quiz = { ...room.quiz, status: "running", startedAt: nowIso(), finishedAt: null, startedVersion: nextRoom.version };
+        nextRoom.status = "active";
+        summary = "知識確認を開始しました";
+        break;
+      }
+      case "END_QUIZ": {
+        if (room.quiz.status !== "running") throw new Error("CONFLICT: 知識確認は実施中ではありません。");
+        nextRoom.quiz = { ...room.quiz, status: "finished", finishedAt: nowIso() };
+        nextRoom.status = "completed";
+        summary = "知識確認を終了しました";
+        break;
+      }
+      case "RESET_QUIZ": {
+        nextRoom.quiz = defaultQuizState();
+        nextRoom.status = "waiting";
+        summary = "知識確認の回答を初期化しました";
+        extraWrite = () => { this.ctx.storage.sql.exec("DELETE FROM quiz_answers"); };
+        break;
+      }
+      case "SET_GROUP": {
+        if (!viewer.participantId) throw new Error("FORBIDDEN: 班は参加者本人が選んでください。");
+        if (!isValidGroupNumber(action.group) || action.group === 0) throw new Error("BAD_REQUEST: 班番号は1以上の安全な整数で入力してください。");
+        summary = "参加者が班を変更しました";
+        extraWrite = () => { this.ctx.storage.sql.exec("UPDATE participants SET group_number = ? WHERE id = ?", action.group, viewer.participantId!); };
+        break;
+      }
+      case "ANSWER_QUIZ": {
+        if (!viewer.participantId) throw new Error("FORBIDDEN: 回答は参加者本人が行ってください。");
+        if (room.quiz.status !== "running") throw new Error("CONFLICT: 知識確認の開始を待つか、終了後は記録を確認してください。");
+        if (envelope.roomVersion < (room.quiz.startedVersion ?? room.version)) throw new Error("CONFLICT: 知識確認がやり直されました。最新版を取得してください。");
+        const question = findQuestion(action.questionId);
+        if (!question || !room.quiz.questionIds.includes(question.id)) throw new Error("BAD_REQUEST: この知識確認の設問ではありません。");
+        if (!Number.isInteger(action.choiceIndex) || action.choiceIndex < 0 || action.choiceIndex >= question.choices.length) throw new Error("BAD_REQUEST: 選択肢を選び直してください。");
+        if (this.loadQuizAnswers(viewer.participantId).some((answer) => answer.questionId === question.id)) return { roomVersion: room.version };
+        const group = viewer.group ?? 0;
+        if (!isValidGroupNumber(group) || group === 0) throw new Error("BAD_REQUEST: 先に班を選んでください。");
+        const answeredAt = nowIso();
+        summary = "回答を受け付けました";
+        extraWrite = () => {
+          this.ctx.storage.sql.exec(
+            "INSERT INTO quiz_answers (participant_id, question_id, choice_index, correct, answered_at, group_number) VALUES (?, ?, ?, ?, ?, ?)",
+            viewer.participantId!, question.id, action.choiceIndex, Number(action.choiceIndex === question.answerIndex), answeredAt, group,
+          );
+        };
+        break;
+      }
       case "CHANGE_PHASE": {
         nextRoom.phase = action.phase;
         nextRoom.status = action.phase === "LOBBY" ? "waiting" : action.phase === "REFLECTION" ? "completed" : "active";
@@ -715,6 +794,16 @@ export class RoomDurableObject extends DurableObject<Env> {
   }
 
   private assertActionAllowed(viewer: ViewerContext, room: StoredRoom, action: ClientAction): void {
+    const quizAction = ["START_QUIZ", "END_QUIZ", "RESET_QUIZ", "ANSWER_QUIZ", "SET_GROUP"].includes(action?.type);
+    if (quizAction) {
+      if (room.learningMode !== "QUIZ") throw new Error("FORBIDDEN: この操作は知識確認の部屋で行ってください。");
+      const controls = ["START_QUIZ", "END_QUIZ", "RESET_QUIZ"].includes(action.type);
+      if (controls ? viewer.kind === "teacher" : viewer.kind === "participant") return;
+      throw new Error("FORBIDDEN: 開始・終了・初期化は講師だけが操作できます。回答と班選択は参加者が行います。");
+    }
+    if (room.learningMode === "QUIZ" && !(viewer.kind === "teacher" && action.type === "TEACHER_MESSAGE")) {
+      throw new Error("FORBIDDEN: 知識確認の部屋では回答と講師の開始・終了を行います。");
+    }
     if (viewer.kind === "teacher") return;
 
     const role = viewer.role;
@@ -825,6 +914,7 @@ export class RoomDurableObject extends DurableObject<Env> {
       ...parsed,
       learningMode: parsed.learningMode ?? "CLASSROOM",
       learningTarget: parsed.learningTarget ?? unavailableLegacyTarget(),
+      quiz: parsed.quiz ?? defaultQuizState(),
     };
   }
 
@@ -837,7 +927,7 @@ export class RoomDurableObject extends DurableObject<Env> {
   private loadParticipants(): ParticipantRow[] {
     return this.ctx.storage.sql
       .exec<ParticipantRow>(
-        `SELECT id, display_name, role, token_hash, connection_state, joined_at, last_seen_at
+        `SELECT id, display_name, role, token_hash, connection_state, joined_at, last_seen_at, group_number
          FROM participants ORDER BY joined_at ASC`,
       )
       .toArray();
@@ -847,7 +937,7 @@ export class RoomDurableObject extends DurableObject<Env> {
     return (
       this.ctx.storage.sql
         .exec<ParticipantRow>(
-          `SELECT id, display_name, role, token_hash, connection_state, joined_at, last_seen_at
+          `SELECT id, display_name, role, token_hash, connection_state, joined_at, last_seen_at, group_number
            FROM participants WHERE id = ?`,
           participantId,
         )
@@ -935,6 +1025,7 @@ export class RoomDurableObject extends DurableObject<Env> {
       observedSymptoms: room.activeFaults.map((fault) => fault.symptom),
       diagnostics: structuredClone(room.diagnostics),
       latestEvents: includeFaultDetails ? latestEvents : latestEvents.map(learnerEvent),
+      quiz: structuredClone(room.quiz),
     };
   }
 
@@ -942,15 +1033,35 @@ export class RoomDurableObject extends DurableObject<Env> {
     const room = this.loadRoom();
     const participants = this.loadParticipants().map(participantFromRow);
     const allReflections = this.loadReflections();
+    const answers = this.loadQuizAnswers();
+    const currentViewer = viewer.participantId ? this.refreshParticipantViewer(viewer.participantId) : viewer;
+    const quizScoreboard = viewer.kind === "teacher" ? participants.map((p) => participantScore(p.id, p.displayName, p.group, answers)) : undefined;
     return {
       room: this.publicRoom(room, participants, this.loadLatestEvents(), viewer.kind === "teacher"),
-      viewer,
+      viewer: currentViewer,
+      myQuizAnswers: answers.filter((a) => a.participantId === viewer.participantId),
+      myQuizScore: viewer.participantId ? participantScore(viewer.participantId, currentViewer.displayName, currentViewer.group ?? 0, answers) : undefined,
+      myGroupQuizScore: currentViewer.group ? groupScore(currentViewer.group, answers) : undefined,
+      groupQuizScores: allGroupScores(answers),
+      quizScoreboard,
+      quizQuestionStats: viewer.kind === "teacher" ? QUIZ_QUESTIONS.map((q) => {
+        const selected = answers.filter((a) => a.questionId === q.id);
+        return { questionId: q.id, answered: selected.length, correct: selected.filter((a) => a.correct).length, choiceCounts: q.choices.map((_, i) => selected.filter((a) => a.choiceIndex === i).length) };
+      }) : undefined,
       explanations: this.loadExplanations(),
       reflections:
         viewer.kind === "teacher"
           ? allReflections
           : allReflections.filter((reflection) => reflection.participantId === viewer.participantId),
     };
+  }
+
+  private loadQuizAnswers(participantId?: string): QuizAnswer[] {
+    const query = "SELECT participant_id, question_id, choice_index, correct, answered_at, group_number FROM quiz_answers";
+    const rows = participantId
+      ? this.ctx.storage.sql.exec(query + " WHERE participant_id = ? ORDER BY answered_at, question_id", participantId).toArray()
+      : this.ctx.storage.sql.exec(query + " ORDER BY answered_at, question_id").toArray();
+    return rows.map((row) => ({ participantId: String(row.participant_id), questionId: String(row.question_id), choiceIndex: Number(row.choice_index), correct: Boolean(row.correct), answeredAt: String(row.answered_at), group: Number(row.group_number) }));
   }
 
   private async authorizeToken(token: string): Promise<ViewerContext> {
@@ -968,6 +1079,7 @@ export class RoomDurableObject extends DurableObject<Env> {
       participantId: participant.id,
       displayName: participant.display_name,
       role: participant.role,
+      group: participant.group_number,
     };
   }
 
@@ -979,6 +1091,7 @@ export class RoomDurableObject extends DurableObject<Env> {
       participantId: participant.id,
       displayName: participant.display_name,
       role: participant.role,
+      group: participant.group_number,
     };
   }
 

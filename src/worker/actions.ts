@@ -1,3 +1,4 @@
+import { MAX_GROUP_NUMBER } from "../shared/quiz";
 import { z } from "zod";
 
 const phaseSchema = z.enum(["LOBBY", "ROLES", "TOPOLOGY", "ADDRESSING", "PROTOCOL", "DIAGNOSIS", "REFLECTION"]);
@@ -44,6 +45,11 @@ const actionSchema = z.discriminatedUnion("type", [
     })
     .strict(),
   z.object({ type: z.literal("TEACHER_MESSAGE"), text: z.string().trim().min(1).max(240) }).strict(),
+  z.object({ type: z.literal("START_QUIZ") }).strict(),
+  z.object({ type: z.literal("END_QUIZ") }).strict(),
+  z.object({ type: z.literal("RESET_QUIZ") }).strict(),
+  z.object({ type: z.literal("ANSWER_QUIZ"), questionId: z.string().min(1).max(80), choiceIndex: z.number().int().nonnegative().max(20) }).strict(),
+  z.object({ type: z.literal("SET_GROUP"), group: z.number().int().min(1).max(MAX_GROUP_NUMBER) }).strict(),
 ]);
 
 export const actionEnvelopeSchema = z

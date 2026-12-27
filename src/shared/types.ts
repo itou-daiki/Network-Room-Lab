@@ -1,7 +1,9 @@
+import type { GroupNumber, QuizState, QuizAnswer, QuizParticipantScore, QuizGroupScore } from "./quiz";
+
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive;
 
-export type LearningMode = "CLASSROOM" | "SOLO";
+export type LearningMode = "CLASSROOM" | "SOLO" | "QUIZ";
 
 export type RoomPhase =
   | "LOBBY"
@@ -141,6 +143,8 @@ export interface DiagnosticResult {
 export interface ParticipantPublic {
   id: string;
   displayName: string;
+  /** 入室時に本人が選ぶ班。0 は班なし */
+  group: GroupNumber;
   role: RoleId;
   connectionState: "online" | "offline";
   joinedAt: string;
@@ -194,6 +198,8 @@ export interface RoomPublicState {
   observedSymptoms: string[];
   diagnostics: DiagnosticResult[];
   latestEvents: RoomEvent[];
+  /** これまでの授業で扱った内容を確認するクイズの進行状態 */
+  quiz: QuizState;
 }
 
 export interface ViewerContext {
@@ -201,6 +207,7 @@ export interface ViewerContext {
   participantId?: string;
   displayName: string;
   role?: RoleId;
+  group?: GroupNumber;
 }
 
 export interface RoomSnapshot {
@@ -208,6 +215,18 @@ export interface RoomSnapshot {
   viewer: ViewerContext;
   reflections: ReflectionResponse[];
   explanations: SharedExplanation[];
+  /** 閲覧者本人の確定済み初回回答。教員には空配列 */
+  myQuizAnswers: QuizAnswer[];
+  /** 閲覧者自身のスコア。教員として見ているときは undefined */
+  myQuizScore?: QuizParticipantScore;
+  /** 閲覧者が属する班のスコア。班なし・教員のときは undefined */
+  myGroupQuizScore?: QuizGroupScore;
+  /** 回答のある全班のスコア。班どうしの比較に使う */
+  groupQuizScores: QuizGroupScore[];
+  /** 参加者ごとのスコア一覧。教員のみ */
+  quizScoreboard?: QuizParticipantScore[];
+  /** 教員だけが見られる設問別の匿名集計 */
+  quizQuestionStats?: Array<{ questionId: string; answered: number; correct: number; choiceCounts: number[] }>;
 }
 
 export interface CreateRoomRequest {
@@ -215,7 +234,7 @@ export interface CreateRoomRequest {
   capacity: number;
   scenario: "STANDARD_WEB_ACCESS";
   learningMode: LearningMode;
-  targetUrl: string;
+  targetUrl?: string;
   displayName?: string;
 }
 
@@ -230,6 +249,8 @@ export interface CreateRoomResponse {
 
 export interface JoinRoomRequest {
   displayName: string;
+  /** 1以上の安全整数。知識確認では必須。それ以外で省略・0 は班なし */
+  group?: GroupNumber;
 }
 
 export interface JoinRoomResponse {
@@ -237,6 +258,7 @@ export interface JoinRoomResponse {
   participantId: string;
   participantToken: string;
   role: RoleId;
+  group: GroupNumber;
 }
 
 export type ClientAction =
@@ -257,7 +279,12 @@ export type ClientAction =
   | { type: "RUN_DIAGNOSTIC"; tool: DiagnosticTool; target: string }
   | { type: "SUBMIT_EXPLANATION"; phase: RoomPhase; text: string }
   | { type: "SUBMIT_REFLECTION"; promptId: string; text: string }
-  | { type: "TEACHER_MESSAGE"; text: string };
+  | { type: "TEACHER_MESSAGE"; text: string }
+  | { type: "START_QUIZ" }
+  | { type: "ANSWER_QUIZ"; questionId: string; choiceIndex: number }
+  | { type: "END_QUIZ" }
+  | { type: "RESET_QUIZ" }
+  | { type: "SET_GROUP"; group: GroupNumber };
 
 export interface ActionEnvelope {
   roomVersion: number;
@@ -296,4 +323,5 @@ export interface RoomExportData {
   events: RoomEvent[];
   reflections: ReflectionResponse[];
   explanations: SharedExplanation[];
+  quizAnswers: import("./quiz").QuizAnswer[];
 }

@@ -31,6 +31,7 @@ import { ContextTerms, GlossaryPanel } from "./Glossary";
 import { LearningRouteMap } from "./LearningRouteMap";
 import { PracticeLab } from "./PracticeLab";
 import { RolePracticeLab } from "./RolePracticeLab";
+import { QuizRoom } from "./QuizRoom";
 
 interface RoomPageProps {
   session: AppSession;
@@ -679,6 +680,10 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
 
   if (!snapshot) {
     return <div className="loading-screen"><Brand /><div className="loader"><i /><i /><i /></div><p>{error ?? "実験ルームへ接続しています…"}</p>{error && <button className="secondary-button" onClick={onLeave}>トップへ戻る</button>}</div>;
+  }
+
+  if (snapshot.room.learningMode === "QUIZ") {
+    return <QuizRoom snapshot={snapshot} connectionStatus={connectionStatus} error={error} busy={busy} act={act} dismissError={dismissError} onLeave={onLeave} session={session} />;
   }
 
   const copyCode = async () => {

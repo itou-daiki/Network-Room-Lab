@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { learningLead } from "../src/shared/learningLead";
 import { DEFAULT_TARGET_URL } from "../src/shared/learningTarget";
+import { defaultQuizState } from "../src/shared/quiz";
 import type { PracticeMilestone } from "../src/shared/practice";
 import type { CoreRoleId } from "../src/shared/rolePractice";
 import { DEFAULT_LINKS, DEVICES, PHASE_DEFINITIONS, PROTOCOL_STEPS, REFLECTION_PROMPTS } from "../src/shared/scenario";
@@ -42,6 +43,7 @@ function makeSnapshot(roomOverrides: Partial<RoomPublicState> = {}, snapshotOver
     observedSymptoms: [],
     diagnostics: [],
     latestEvents: [],
+    quiz: defaultQuizState(),
     ...roomOverrides,
   };
   return {
@@ -49,6 +51,8 @@ function makeSnapshot(roomOverrides: Partial<RoomPublicState> = {}, snapshotOver
     viewer: { kind: "participant", participantId: "solo-1", displayName: "学習者", role: "CLIENT_PC" },
     reflections: [],
     explanations: [],
+    myQuizAnswers: [],
+    groupQuizScores: [],
     ...snapshotOverrides,
   };
 }
