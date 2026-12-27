@@ -54,6 +54,20 @@ async function check() {
       if (process.env.SCREEN_DIR) await page.screenshot({ path: process.env.SCREEN_DIR + "/room-" + name + ".png" });
       assert.equal(overflow, 0, name);
     };
+    const blocked = await open(390, "dark");
+    await blocked.addInitScript(() => {
+      for (const area of ["localStorage", "sessionStorage"]) {
+        Object.defineProperty(window, area, { get() { throw new DOMException("Denied", "SecurityError"); } });
+      }
+    });
+    await blocked.reload();
+    await blocked.locator(".code-input").waitFor();
+    await blocked.getByText("授業中はこのタブ", { exact: false }).waitFor();
+    await blocked.getByRole("tab", { name: "ひとりで学ぶ" }).click();
+    await blocked.getByLabel("あなたの表示名").fill("保存制限");
+    await blocked.locator(".entry-submit").click();
+    await blocked.locator(".room-footer").waitFor();
+    await blocked.close();
     const host = await open(1280, "light");
     const learner = await open(390, "dark");
     await capture(host, "home");

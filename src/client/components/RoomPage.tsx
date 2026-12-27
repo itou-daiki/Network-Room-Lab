@@ -1,3 +1,4 @@
+import { tabRooms } from "../roomStorage";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
 import {
@@ -661,7 +662,7 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
   useEffect(() => {
     if (!practiceStorageKey) return;
     try {
-      const saved = JSON.parse(window.sessionStorage.getItem(practiceStorageKey) ?? "[]") as PracticeMilestone[];
+      const saved = JSON.parse(tabRooms.getItem(practiceStorageKey) ?? "[]") as PracticeMilestone[];
       setPracticeCompleted(new Set(saved));
     } catch {
       setPracticeCompleted(new Set());
@@ -671,7 +672,7 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
   useEffect(() => {
     if (!rolePracticeStorageKey) return;
     try {
-      const saved = JSON.parse(window.sessionStorage.getItem(rolePracticeStorageKey) ?? "[]") as CoreRoleId[];
+      const saved = JSON.parse(tabRooms.getItem(rolePracticeStorageKey) ?? "[]") as CoreRoleId[];
       setRolePracticeCompleted(new Set(saved.filter((roleId) => CORE_ROLE_IDS.includes(roleId))));
     } catch {
       setRolePracticeCompleted(new Set());
@@ -718,12 +719,12 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
 
   const completeRolePractice = (roleId: CoreRoleId) => setRolePracticeCompleted((current) => {
     const next = new Set(current).add(roleId);
-    if (rolePracticeStorageKey) window.sessionStorage.setItem(rolePracticeStorageKey, JSON.stringify([...next]));
+    if (rolePracticeStorageKey) tabRooms.setItem(rolePracticeStorageKey, JSON.stringify([...next]));
     return next;
   });
   const completePractice = (milestone: PracticeMilestone) => setPracticeCompleted((current) => {
     const next = new Set(current).add(milestone);
-    if (practiceStorageKey) window.sessionStorage.setItem(practiceStorageKey, JSON.stringify([...next]));
+    if (practiceStorageKey) tabRooms.setItem(practiceStorageKey, JSON.stringify([...next]));
     return next;
   });
 
@@ -802,7 +803,7 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
         )}
       </main>
 
-      <footer className="room-footer"><span>Network Room Lab · DIT-Lab（Daiki ITO）</span><span>学習用ネットワークシミュレーション <i className={connectionStatus} /></span></footer>
+      <footer className="room-footer"><span>Created by Dit-Lab,(Daiki ITO)</span><span>学習用ネットワークシミュレーション <i className={connectionStatus} /></span></footer>
     </div>
   );
 }

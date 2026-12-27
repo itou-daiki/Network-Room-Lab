@@ -1,3 +1,4 @@
+import { localRooms } from "../roomStorage";
 import { FormEvent, useState } from "react";
 
 import {
@@ -32,7 +33,7 @@ const CREATED_ROOMS_STORAGE_KEY = "network-room-lab.teacher-rooms.v1";
 
 function readCreatedTeacherRooms(): CreatedTeacherRoom[] {
   try {
-    const parsed: unknown = JSON.parse(window.localStorage.getItem(CREATED_ROOMS_STORAGE_KEY) ?? "[]");
+    const parsed: unknown = JSON.parse(localRooms.getItem(CREATED_ROOMS_STORAGE_KEY) ?? "[]");
     if (!Array.isArray(parsed)) return [];
     return parsed.filter((item): item is CreatedTeacherRoom => Boolean(
       item &&
@@ -49,7 +50,7 @@ function readCreatedTeacherRooms(): CreatedTeacherRoom[] {
       "expiresAt" in item && typeof item.expiresAt === "string",
     )).slice(0, MAX_CLASSROOM_BATCH_SIZE);
   } catch {
-    window.localStorage.removeItem(CREATED_ROOMS_STORAGE_KEY);
+    localRooms.removeItem(CREATED_ROOMS_STORAGE_KEY);
     return [];
   }
 }
@@ -110,7 +111,7 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
           } catch (caught) {
             if (rooms.length > 0) {
               setCreatedRooms(rooms);
-              window.localStorage.setItem(CREATED_ROOMS_STORAGE_KEY, JSON.stringify(rooms));
+              localRooms.setItem(CREATED_ROOMS_STORAGE_KEY, JSON.stringify(rooms));
               setShowCreationForm(false);
               const reason = caught instanceof Error ? caught.message : "通信エラーが発生しました。";
               throw new Error(`${rooms.length}部屋は作成できましたが、${index + 1}部屋目で停止しました。作成済みのコードは下に残しています。もう一度作る場合は「別の部屋を作る」を押してください。（${reason}）`);
@@ -119,7 +120,7 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
           }
         }
         setCreatedRooms(rooms);
-        window.localStorage.setItem(CREATED_ROOMS_STORAGE_KEY, JSON.stringify(rooms));
+        localRooms.setItem(CREATED_ROOMS_STORAGE_KEY, JSON.stringify(rooms));
         setShowCreationForm(false);
       } else if (mode === "solo") {
         const room = await createRoom({
@@ -352,6 +353,7 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
 
       <footer className="landing-footer">
         通信実験の部屋の作成時にホスト名をDNSへ問い合わせます。Webページ本体の通信は教材内で再現します。
+        <div>Created by Dit-Lab,(Daiki ITO)</div>
       </footer>
     </main>
   );

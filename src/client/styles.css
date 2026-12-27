@@ -37,7 +37,7 @@
 }
 
 * { box-sizing: border-box; }
-html { min-width: 320px; background: var(--surface); scroll-behavior: smooth; }
+html { min-width: 320px; background: var(--surface); scroll-behavior: auto; }
 body { margin: 0; min-width: 320px; min-height: 100vh; background: var(--surface); }
 button, input, select, textarea { font: inherit; }
 button { color: inherit; }

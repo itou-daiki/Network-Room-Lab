@@ -1,3 +1,4 @@
+import { localRooms, tabRooms } from "./roomStorage";
 export interface AppSession {
   code: string;
   token: string;
@@ -14,20 +15,20 @@ function isSession(value: unknown): value is AppSession {
 
 export function readSessionHistory(): AppSession[] {
   try {
-    const value: unknown = JSON.parse(window.localStorage.getItem(HISTORY_KEY) ?? "[]");
+    const value: unknown = JSON.parse(localRooms.getItem(HISTORY_KEY) ?? "[]");
     return Array.isArray(value) ? value.filter(isSession).slice(0, 10) : [];
   } catch { return []; }
 }
 
 function rememberSession(session: AppSession): void {
   const history = [session, ...readSessionHistory().filter((item) => item.code !== session.code || item.mode !== session.mode)].slice(0, 10);
-  window.localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+  localRooms.setItem(HISTORY_KEY, JSON.stringify(history));
 }
 
 function rememberTab(session: AppSession | null): void {
   // A null marker is intentional: a tab that left a room must not fall back
   // to another window's most recently saved account on its next reload.
-  try { window.sessionStorage.setItem(TAB_STORAGE_KEY, JSON.stringify(session)); } catch { /* Storage may be blocked by browser policy. */ }
+  try { tabRooms.setItem(TAB_STORAGE_KEY, JSON.stringify(session)); } catch { /* Storage may be blocked by browser policy. */ }
 }
 
 export function readSession(): AppSession | null {
@@ -44,7 +45,7 @@ export function readSession(): AppSession | null {
   }
 
   try {
-    const tabValue = window.sessionStorage.getItem(TAB_STORAGE_KEY);
+    const tabValue = tabRooms.getItem(TAB_STORAGE_KEY);
     if (tabValue !== null) {
       const tab: unknown = JSON.parse(tabValue);
       if (tab === null) return null;
@@ -54,7 +55,7 @@ export function readSession(): AppSession | null {
 
   let legacy: AppSession | null = null;
   try {
-    const parsed: unknown = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "null");
+    const parsed: unknown = JSON.parse(localRooms.getItem(STORAGE_KEY) ?? "null");
     if (isSession(parsed) && matchesLocation(parsed)) legacy = parsed;
   } catch { /* Invalid stored data does not provide a session. */ }
   // Preserve old sessions, and recover the correct role for an already-open
@@ -70,7 +71,7 @@ export function readSession(): AppSession | null {
 export function saveSession(session: AppSession, updateUrl = true): void {
   rememberTab(session);
   rememberSession(session);
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+  localRooms.setItem(STORAGE_KEY, JSON.stringify(session));
   if (updateUrl) {
     const url = new URL(window.location.href);
     url.searchParams.set("room", session.code);
@@ -85,8 +86,8 @@ export function clearSession(): void {
   if (current) rememberSession(current);
   rememberTab(null);
   try {
-    const latest: unknown = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "null");
-    if (current && isSession(latest) && latest.token === current.token) window.localStorage.removeItem(STORAGE_KEY);
+    const latest: unknown = JSON.parse(localRooms.getItem(STORAGE_KEY) ?? "null");
+    if (current && isSession(latest) && latest.token === current.token) localRooms.removeItem(STORAGE_KEY);
   } catch { /* Do not remove another tab's storage as a side effect of leaving. */ }
   const url = new URL(window.location.href);
   url.search = "";

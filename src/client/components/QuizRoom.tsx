@@ -259,6 +259,6 @@ export function QuizRoom({ snapshot, connectionStatus, error, busy, act, dismiss
       {error ? <div className="quiz-error" role="alert"><p>{error}</p><button className="quiz-button secondary" onClick={dismissError}>閉じる</button></div> : null}
       {snapshot.viewer.kind === "teacher" ? <TeacherQuiz snapshot={snapshot} busy={busy} act={act} session={session} /> : <ParticipantQuiz key={`${snapshot.viewer.participantId}:${snapshot.room.quiz.startedAt ?? "idle"}`} snapshot={snapshot} busy={busy} act={act} />}
     </main>
-    <footer className="quiz-footer"><p>表示名・班・回答はサーバーに保存されます。同じブラウザーで再読み込みすると、保存済みの回答を続きから確認できます。</p><p>個人の点数は授業改善のための確認です。班の人数が異なるため、合計点ではなく正答率と回答数を合わせて見ます。</p><small>Created by Dit-Lab,（Daiki ITO）</small></footer>
+    <footer className="quiz-footer"><small>Created by Dit-Lab,(Daiki ITO)</small><p>表示名・班・回答はサーバーに保存されます。同じブラウザーで再読み込みすると、保存済みの回答を続きから確認できます。</p><p>個人の点数は授業改善のための確認です。班の人数が異なるため、合計点ではなく正答率と回答数を合わせて見ます。</p><small>Created by Dit-Lab,（Daiki ITO）</small></footer>
   </div>;
 }
