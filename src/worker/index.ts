@@ -155,7 +155,7 @@ function exportCsv(data: RoomExportData): string {
       reflection.response,
     ]),
     [],
-    ["participantId", "displayName", "phase", "submittedAt", "explanation", "investigation", "attempt", "tool", "diagnosticId"],
+    ["participantId", "displayName", "phase", "submittedAt", "explanation", "investigation", "attempt", "tool", "diagnosticId", "role", "protocolRun"],
     ...data.explanations.map((explanation) => [
       explanation.participantId,
       explanation.displayName,
@@ -166,6 +166,8 @@ function exportCsv(data: RoomExportData): string {
       explanation.evidence?.attempt ?? "",
       explanation.evidence?.tool ?? "",
       explanation.evidence?.id ?? "",
+      explanation.role ?? "",
+      explanation.protocolRun ?? "",
     ]),
     [],
     ["participantId", "groupAtAnswer", "questionId", "choiceIndex", "correct", "answeredAt"],

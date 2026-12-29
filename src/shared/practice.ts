@@ -111,7 +111,7 @@ export function parsePracticeCommand(value: string, learningTarget?: LearningTar
     }
     const tool: DiagnosticTool = command === "nslookup" ? "NSLOOKUP" : command === "ping" ? "PING" : "TRACEROUTE";
     const milestone: PracticeMilestone = tool === "NSLOOKUP" ? "NSLOOKUP" : tool === "TRACEROUTE" ? "TRACEROUTE" : normalizedTarget === "192.168.10.1" ? "PING_GATEWAY" : "PING_WEB";
-    return { kind: "DIAGNOSTIC", raw, tool, target: normalizedTarget, milestone };
+    return { kind: "DIAGNOSTIC", raw, tool, target: normalizedTarget.toLowerCase(), milestone };
   }
 
   if (command === "curl") {
@@ -119,7 +119,7 @@ export function parsePracticeCommand(value: string, learningTarget?: LearningTar
     if (!/^https:\/\//i.test(args[0])) {
       return { kind: "OUTPUT", raw, success: false, lines: ["❌ この実験ではhttps://で始まるWebサイトのURLを指定します。", `修正例: curl https://${normalizeTarget(args[0])}`], inference: "curlでHTTPSを調べると、WebサーバのIPアドレスまで届くことに加え、証明書の確認と学習指導要領ページの応答まで確かめられます。" };
     }
-    return { kind: "DIAGNOSTIC", raw, tool: "HTTPS", target: normalizeTarget(args[0]), milestone: "HTTPS" };
+    return { kind: "DIAGNOSTIC", raw, tool: "HTTPS", target: normalizeTarget(args[0]).toLowerCase(), milestone: "HTTPS" };
   }
 
   return {
@@ -135,7 +135,7 @@ export function localPracticeOutput(command: "IPCONFIG" | "ARP", config: Interfa
   if (command === "ARP") {
     return {
       lines: [
-        "Interface: 192.168.10.23",
+        `Interface: ${config.address}`,
         "Internet Address      Physical Address      Type",
         `${config.gateway.padEnd(21)}02-00-00-00-10-01     dynamic`,
       ],

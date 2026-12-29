@@ -1,4 +1,4 @@
-import { localRooms, tabRooms } from "../roomStorage";
+import { tabRooms } from "../roomStorage";
 import { FormEvent, useState } from "react";
 
 import {
@@ -11,7 +11,7 @@ import { DEFAULT_TARGET_URL } from "../../shared/learningTarget";
 import { QUIZ_AREAS, QUIZ_QUESTIONS } from "../../shared/quiz";
 import { createRoom, joinRoom } from "../api";
 import { readSessionHistory, type AppSession } from "../session";
-import type { LearningTarget } from "../../shared/types";
+import { readTeacherBatches, rememberBatch, type CreatedTeacherRoom } from "../teacherRooms";
 import { GroupSelector } from "./GroupSelector";
 
 interface HomePageProps {
@@ -19,41 +19,6 @@ interface HomePageProps {
 }
 
 type EntryMode = "join" | "quiz" | "solo" | "create";
-
-interface CreatedTeacherRoom {
-  code: string;
-  teacherToken: string;
-  title: string;
-  capacity: number;
-  learningTarget: LearningTarget;
-  expiresAt: string;
-}
-
-const CREATED_ROOMS_STORAGE_KEY = "network-room-lab.teacher-rooms.v1";
-
-function readCreatedTeacherRooms(): CreatedTeacherRoom[] {
-  try {
-    const parsed: unknown = JSON.parse(localRooms.getItem(CREATED_ROOMS_STORAGE_KEY) ?? "[]");
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((item): item is CreatedTeacherRoom => Boolean(
-      item &&
-      typeof item === "object" &&
-      "code" in item && typeof item.code === "string" &&
-      "teacherToken" in item && typeof item.teacherToken === "string" &&
-      "title" in item && typeof item.title === "string" &&
-      "capacity" in item && typeof item.capacity === "number" &&
-      "learningTarget" in item && Boolean(item.learningTarget) && typeof item.learningTarget === "object" &&
-      "url" in item.learningTarget && typeof item.learningTarget.url === "string" &&
-      "hostname" in item.learningTarget && typeof item.learningTarget.hostname === "string" &&
-      "ipv4Addresses" in item.learningTarget && Array.isArray(item.learningTarget.ipv4Addresses) &&
-      "primaryIpv4" in item.learningTarget && typeof item.learningTarget.primaryIpv4 === "string" &&
-      "expiresAt" in item && typeof item.expiresAt === "string",
-    )).slice(0, MAX_CLASSROOM_BATCH_SIZE);
-  } catch {
-    localRooms.removeItem(CREATED_ROOMS_STORAGE_KEY);
-    return [];
-  }
-}
 
 const devices = [
   ["PC", "サイト名を問い合わせ、ページを要求する"],
@@ -75,7 +40,9 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
   const [capacity, setCapacity] = useState(6);
   const [roomCount, setRoomCount] = useState(10);
   const [targetUrl, setTargetUrl] = useState(DEFAULT_TARGET_URL);
-  const [createdRooms, setCreatedRooms] = useState<CreatedTeacherRoom[]>(readCreatedTeacherRooms);
+  const [batches, setBatches] = useState(readTeacherBatches);
+  const [batchIndex, setBatchIndex] = useState(0);
+  const createdRooms = batches[batchIndex] ?? [];
   const [showCreationForm, setShowCreationForm] = useState(false);
   const [createProgress, setCreateProgress] = useState(0);
   const [copiedRoom, setCopiedRoom] = useState<string | null>(null);
@@ -85,7 +52,7 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || showingCreatedRooms) return;
     setBusy(true);
     setError(null);
     try {
@@ -108,20 +75,18 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
               learningTarget: room.learningTarget,
               expiresAt: room.expiresAt,
             });
+            setBatches(rememberBatch([...rooms]));
+            setBatchIndex(0);
             setCreateProgress(index + 1);
           } catch (caught) {
             if (rooms.length > 0) {
-              setCreatedRooms(rooms);
-              localRooms.setItem(CREATED_ROOMS_STORAGE_KEY, JSON.stringify(rooms));
               setShowCreationForm(false);
               const reason = caught instanceof Error ? caught.message : "通信エラーが発生しました。";
-              throw new Error(`${rooms.length}部屋は作成できましたが、${index + 1}部屋目で停止しました。作成済みのコードは下に残しています。もう一度作る場合は「別の部屋を作る」を押してください。（${reason}）`);
+              throw new Error(`${rooms.length}部屋は作成できましたが、${index + 1}部屋目で停止しました。作成済みの部屋は一覧に残っています。もう一度作る場合は「別の部屋を作る」を押してください。（${reason}）`);
             }
             throw caught;
           }
         }
-        setCreatedRooms(rooms);
-        localRooms.setItem(CREATED_ROOMS_STORAGE_KEY, JSON.stringify(rooms));
         setShowCreationForm(false);
       } else if (mode === "solo") {
         const room = await createRoom({
@@ -154,7 +119,7 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
 
   const copyRoomCode = async (code: string) => {
     const text = code === "ALL" ? createdRooms.map((room) =>
-      `${room.title}：${room.code}（生徒の参加上限${room.capacity}人）\n学習対象：${room.learningTarget.url}\n実DNS結果：${room.learningTarget.hostname} → ${room.learningTarget.ipv4Addresses.join("、")}`
+      `${room.title}：${room.code}（生徒の参加上限${room.capacity}人）\n学習対象：${room.learningTarget.url}\n「授業に参加」で部屋コードと表示名を入力してください。`
     ).join("\n\n") : code;
     try {
       await navigator.clipboard.writeText(text);
@@ -166,7 +131,7 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
     }
   };
 
-  const showingCreatedRooms = mode === "create" && createdRooms.length > 0 && !showCreationForm;
+  const showingCreatedRooms = mode === "create" && createdRooms.length > 0 && !showCreationForm && !busy;
 
   return (
     <main className="landing-shell">
@@ -201,8 +166,8 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
             {previousSessions.length > 0 ? <details className="quiz-resume-rooms"><summary>前回の部屋を再開する</summary><p>同じ記録で再開できます。再び名前を入力して入室すると、別の参加者として登録されます。</p>{previousSessions.map((session) => <button type="button" key={`${session.code}:${session.mode}`} onClick={() => onEnterRoom(session)}><b>{session.code}</b>　{session.mode === "teacher" ? "講師として再開" : "自分の回答から再開"}</button>)}<small>このブラウザーにのみ保存した入室情報を使います。共有端末では他の人に使わせないでください。</small></details> : null}
             <div className="entry-heading">
               <div>
-                <h2>{mode === "join" ? "授業の部屋に入る" : mode === "quiz" ? "全員で使う知識確認の部屋を作る" : mode === "solo" ? "自分のペースで始める" : showingCreatedRooms ? `${createdRooms.length}部屋を作成しました` : "班ごとの部屋を一括で作る"}</h2>
-                <p>{mode === "join" ? "6文字の部屋コードと表示名を入力します。知識確認に参加するときは班も選びます。" : mode === "quiz" ? "講師用です。全員が一つの部屋に入り、参加時に自分の班を選びます。" : mode === "solo" ? "表示したいWebページを自分で選び、ページが表示されるまでの6つの機器の仕事を順番に体験します。" : showingCreatedRooms ? "班ごとに部屋コードを伝えます。先生は一覧から各部屋へ入れます。" : "1回の操作で1〜10部屋を作れます。各部屋は2〜6人の班で利用できます。"}</p>
+                <h2>{mode === "join" ? "授業の部屋に入る" : mode === "quiz" ? "全員で使う知識確認の部屋を作る" : mode === "solo" ? "自分のペースで始める" : showingCreatedRooms ? `授業の部屋（${createdRooms.length}部屋）` : "班ごとの部屋を一括で作る"}</h2>
+                <p>{mode === "join" ? "先生から聞いたコードを入力します。再参加のときは前の担当で再入室できます。" : mode === "quiz" ? "講師用です。全員が一つの部屋に入り、参加時に自分の班を選びます。" : mode === "solo" ? "表示したいWebページを自分で選び、ページが表示されるまでの6つの機器の仕事を順番に体験します。" : showingCreatedRooms ? "班ごとに部屋コードを伝えます。先生は一覧から各部屋へ入れます。" : "1回の操作で1〜10部屋を作れます。各部屋は2〜6人の班で利用できます。"}</p>
               </div>
             </div>
 
@@ -214,10 +179,9 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
                     className="code-input"
                     autoComplete="one-time-code"
                     inputMode="text"
-                    maxLength={6}
                     placeholder="A7K9QP"
                     value={roomCode}
-                    onChange={(event) => setRoomCode(event.target.value.normalize("NFKC").toUpperCase().replace(/[^A-Z2-9]/g, ""))}
+                    onChange={(event) => setRoomCode(event.target.value.normalize("NFKC").toUpperCase().replace(/[^A-Z2-9]/g, "").slice(0, 6))}
                     required
                   />
                 </label>
@@ -277,6 +241,13 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
               </>
             ) : showingCreatedRooms ? (
               <section className="created-rooms" aria-label="作成した授業部屋">
+                {batches.length > 1 && <label>作成した授業を選ぶ
+                  <select value={batchIndex} onChange={event => { setBatchIndex(Number(event.target.value)); setCopiedRoom(null); setError(null); }}>
+                    {batches.map(([first, ...rest], index) => first && (
+                      <option key={first.code} value={index}>{first.title}　{rest.length + 1}部屋（{first.code}）</option>
+                    ))}
+                  </select>
+                </label>}
                 <div className="created-rooms-guide" role="status">
                   <span>✓</span>
                   <div><b>参加者には6文字の部屋コードだけを伝えます</b><p>先生用の情報は、このブラウザーだけに保存しています。下の「先生として開く」から各班の進み具合を確認できます。</p></div>

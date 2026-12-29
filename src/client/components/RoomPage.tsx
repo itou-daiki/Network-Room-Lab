@@ -1,6 +1,6 @@
 import { canOperate, LINK_ROLES } from "../../shared/classroom";
 import { tabRooms } from "../roomStorage";
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   DEVICES,
@@ -18,7 +18,7 @@ import { targetPageLabel, targetPageShortLabel } from "../../shared/learningTarg
 import { learningLead, type LearningLead } from "../../shared/learningLead";
 import { PHASE_PRACTICE_REQUIREMENTS, practiceTasksForTarget, protocolDecisionChoices, protocolTermIds, type PracticeMilestone } from "../../shared/practice";
 import { CORE_ROLE_IDS, type CoreRoleId } from "../../shared/rolePractice";
-import { protocolReady, validateInterfaceConfig } from "../../shared/network";
+import { ipv4Network, protocolReady, validateInterfaceConfig } from "../../shared/network";
 import type {
   ClientAction,
   InterfaceConfig,
@@ -84,10 +84,14 @@ function PhaseStepper({ snapshot }: { snapshot: RoomSnapshot }) {
 function LearningCoach({ lead }: { lead: LearningLead }) {
   const moveToAction = () => {
     if (!lead.targetId) return;
-    document.getElementById(lead.targetId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const target = document.getElementById(lead.targetId);
+    if (!target) return;
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "start" });
   };
   return (
-    <section className={`learning-coach ${lead.state}`} aria-label="次にやること" aria-live="polite">
+    <section id="learning-coach" tabIndex={-1} className={`learning-coach ${lead.state}`} aria-label="次にやること" aria-live="polite">
       <span className="learning-coach-icon" aria-hidden="true">{lead.state === "complete" ? "✓" : lead.state === "waiting" ? "…" : "→"}</span>
       <div className="learning-coach-main">
         <small>いま行う1つの操作</small>
@@ -107,19 +111,21 @@ function LearningTargetSummary({ snapshot }: { snapshot: RoomSnapshot }) {
     : "この部屋では未取得";
   const addresses = target.ipv4Addresses.length > 0 ? target.ipv4Addresses.join("、") : target.primaryIpv4;
   return (
-    <section className="learning-target-summary" aria-label="この部屋の学習対象とDNS問い合わせ結果">
-      <div className="learning-target-goal">
-        <small>この部屋で表示を目指すWebページ</small>
-        <b>{targetPageLabel(target)}</b>
-        <code>{target.url}</code>
-      </div>
-      <div className="learning-target-dns">
-        <small>部屋作成時の実際のDNS問い合わせ結果</small>
-        <p><span>質問した名前</span><b>{target.hostname}</b><i aria-hidden="true">→</i><span>返ったIPv4アドレス</span><strong>{addresses}</strong></p>
-        <em>{target.resolver} / TTL {target.dnsTtl}秒 / {resolvedAt}</em>
-      </div>
-      <p className="learning-target-note"><b>実際に行う部分：</b>DNSへの問い合わせ　<b>学習モデルで再現する部分：</b>Webページ本体の送受信</p>
-    </section>
+    <details className="target-reference">
+      <summary>{target.hostname}　<span>部屋作成時のDNS記録</span></summary>
+      <section className="learning-target-summary" aria-label="学習するページと部屋作成時の記録">
+        <div className="learning-target-goal">
+          <small>{targetPageLabel(target)}</small>
+          <code>{target.url}</code>
+        </div>
+        <div className="learning-target-dns">
+          <small>部屋作成時の回答　{resolvedAt}</small>
+          <p><b>{target.hostname}</b><i aria-hidden="true">→</i><strong>{addresses}</strong></p>
+          <em>{target.resolver} / TTL {target.dnsTtl}秒</em>
+        </div>
+        <p className="learning-target-note">この記録は部屋を作ったときのものです。今回の模擬通信で回答が届いたかは、実行結果で確かめます。</p>
+      </section>
+    </details>
   );
 }
 
@@ -196,7 +202,7 @@ function DeviceNode({
       data-device={id}
     >
       <span className="device-status" />
-      <div className="device-glyph" aria-hidden="true">{id === "internet" ? "◎" : definition?.shortLabel.slice(0, 3) ?? "NET"}</div>
+      <div className="device-glyph" aria-hidden="true">{id === "internet" ? "◎" : definition?.shortLabel ?? "NET"}</div>
       <b>{label}</b>
       <small>{id === "router" ? `PCの出口（デフォルトゲートウェイ）${address ? ` / ルータのLAN側IP ${address}` : ""}` : address ?? definition?.observes[0] ?? "複数経路"}</small>
       {active && <em>いま処理中</em>}
@@ -222,7 +228,16 @@ function LinkControl({ link, canEdit, busy, act }: { link: TopologyLink; canEdit
 
 function TopologyPanel({ snapshot, busy, act }: SharedPanelProps) {
   const room = snapshot.room;
-  const currentStep = protocolStepsForTarget(room.learningTarget)[room.protocolIndex];
+  const currentStep = room.phase === "PROTOCOL" ? protocolStepsForTarget(room.learningTarget)[room.protocolIndex] : undefined;
+  const canvas = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const view = canvas.current;
+    const device = view?.querySelector<HTMLElement>(".topology-device.active");
+    if (!view || !device) return;
+    const box = device.getBoundingClientRect();
+    const frame = view.getBoundingClientRect();
+    if (box.left < frame.left || box.right > frame.right) view.scrollLeft += box.left - frame.left - (frame.width - box.width) / 2;
+  }, [currentStep?.nodeId]);
   const editableRole = canOperate(room.participants, snapshot.viewer, LINK_ROLES);
   const canEdit = snapshot.viewer.kind === "teacher" || (room.phase === "TOPOLOGY" && (room.learningMode === "SOLO" || Boolean(editableRole)));
   const link = (id: string) => room.links.find((candidate) => candidate.id === id)!;
@@ -239,7 +254,7 @@ function TopologyPanel({ snapshot, busy, act }: SharedPanelProps) {
         <div className="topology-legend"><span><i className="packet-dot" />現在地</span><span><i className="link-dot" />接続中</span></div>
       </div>
 
-      <div className="topology-canvas">
+      <div ref={canvas} className="topology-canvas" role="region" tabIndex={0} aria-label="機器の接続図。左右のキーで移動できます">
         <div className="topology-mainline">
           <DeviceNode {...device("pc")} active={currentStep?.nodeId === "pc"} faulted={faulted("pc")} />
           <LinkControl link={link("pc-ap")} canEdit={canEdit} busy={busy} act={act} />
@@ -277,16 +292,20 @@ function AddressingMission({ snapshot, busy, act }: SharedPanelProps) {
   const [config, setConfig] = useState<InterfaceConfig>(snapshot.room.interfaceConfig);
   const [triedBadGateway, setTriedBadGateway] = useState(false);
   const saved = snapshot.room.interfaceConfig;
-  useEffect(() => setConfig({ ...saved }), [saved.address, saved.prefix, saved.gateway, saved.dns]);
   const canEdit = snapshot.room.learningMode === "SOLO" || canOperate(snapshot.room.participants, snapshot.viewer, ["CLIENT_PC"]);
+  useEffect(() => setConfig({ ...saved }), [saved.address, saved.prefix, saved.gateway, saved.dns, canEdit]);
   const configErrors = validateInterfaceConfig(config);
-  const configSaved = snapshot.room.configured ?? snapshot.room.latestEvents.some((event) => event.type === "CONFIGURE_INTERFACE");
+  const modified = config.address !== saved.address || config.prefix !== saved.prefix ||
+    config.gateway !== saved.gateway || config.dns !== saved.dns;
+  const configSaved = !modified && (snapshot.room.configured ?? snapshot.room.latestEvents.some((event) => event.type === "CONFIGURE_INTERFACE"));
   const addressAction = !canEdit && !configSaved
     ? { title: "PC担当の設定を見ます", detail: "PCの住所と出口の住所を見比べて、どの部分が同じか確かめましょう。" }
     : configSaved
     ? { title: "設定を保存できました", detail: "次は下のコマンド実験で、まずPCの設定を表示し、次に出口のルータまで届くかを確かめます。" }
     : configErrors.length > 0
       ? { title: "赤い理由を読み、「推奨値へ戻す」を押します", detail: "エラーは学習用です。推奨値へ戻せば、元の正しい設定になります。" }
+      : modified
+        ? { title: "変更はまだ保存されていません", detail: "コマンド実験には保存した設定が使われます。変更を試すには、この設定を保存します。" }
       : triedBadGateway
         ? { title: "「この設定を保存してコマンドで確認」を押します", detail: "PCの住所・範囲・出口・DNSサーバの4項目が推奨設定へ戻っていることを確認してから保存します。" }
         : { title: "まず「誤った出口の設定を試す」を押します", detail: "Webサイトへ届かない設定をわざと体験し、どの項目が原因になるかを赤い説明で確かめます。" };
@@ -323,7 +342,7 @@ function AddressingMission({ snapshot, busy, act }: SharedPanelProps) {
             : <p>保存後は、下のコマンド実験で「PCの設定を表示する」「出口のルータまで届くか確かめる」を順番に行います。</p>}
         </div>
       </div>
-      <div className="subnet-check"><span>PCがいるネットワーク</span><b>192.168.10.0/24</b><span>外部への出口</span><b>192.168.10.1</b></div>
+      <div className="subnet-check"><span>入力中のネットワーク</span><b>{ipv4Network(config.address, config.prefix) ?? "入力を確認"}</b><span>外部への出口</span><b>{config.gateway || "未入力"}</b></div>
       <ContextTerms ids={PHASE_TERM_IDS.ADDRESSING ?? []} target={snapshot.room.learningTarget} />
       {canEdit ? <button className={`primary-button ${triedBadGateway && configErrors.length === 0 && !configSaved ? "guide-target" : ""}`} disabled={busy || configErrors.length > 0}>この設定を保存してコマンドで確認</button> : <p className="waiting-note">PC担当の設定を観察しています。</p>}
     </form>
@@ -363,19 +382,14 @@ function ProtocolMission({ snapshot, busy, act }: SharedPanelProps) {
   const activeStep = step!;
   const assignee = snapshot.room.participants.find((p) => p.role === activeStep.actorRole);
   const sharedUnassignedRole = !isSolo && assignee?.connectionState !== "online";
-  const protocolAction = !canAdvance
-    ? { title: `${roleDefinition(activeStep.actorRole).label}の操作を待ちます`, detail: "担当者が進めると、この画面は自動で次の段階へ切り替わります。" }
-    : selectedChoice?.correct
-      ? { title: "理由を読み、青い「次の段階へ進む」を押します", detail: `目的に合う操作を選べています。「${activeStep.title}」の結果を確定し、次の通信段階へ進みます。` }
-      : selectedChoice
-        ? { title: "表示された理由を読み、別の答えを選びます", detail: "間違えても減点されません。A・B・Cは何度でも選び直せます。" }
-        : sharedUnassignedRole
-          ? { title: "この役割は、班のみんなで操作を選びます", detail: `${roleDefinition(activeStep.actorRole).label}は${assignee ? "担当者が再接続するまで" : "未割当のため"}班で担当します。「${activeStep.title}」という目的を班で確認します。班の誰が操作しても大丈夫です。` }
-          : { title: `${pageLabel}の表示に必要な操作を、A・B・Cから1つ選びます`, detail: `いまは${roleDefinition(activeStep.actorRole).label}の担当です。「${activeStep.title}」という目的を手がかりにします。` };
-
+  const next = protocolSteps[activeStep.index + 1];
+  const nextOwner = snapshot.room.participants.find(p => p.role === next?.actorRole && p.connectionState === "online");
+  const acting = isSolo ? "自分" : sharedUnassignedRole ? assignee ? "班で代行中" : "班で担当" : assignee?.displayName;
+  const upcoming = next && !isSolo
+    ? `次は${roleDefinition(next.actorRole).shortLabel}（${nextOwner ? nextOwner.id === snapshot.viewer.participantId ? "あなた" : nextOwner.displayName : "班で担当"}）`
+    : undefined;
   return (
     <div className="protocol-mission">
-      <div className="inline-learning-lead" role="status"><span>次にやること</span><div><b>{protocolAction.title}</b><p>{protocolAction.detail}</p></div></div>
       <div className="protocol-breadcrumb" aria-label={`${pageLabel}が表示されるまでに行うこと`}>
         {([
           ["ARP", "近くの機器番号を調べる"],
@@ -387,15 +401,15 @@ function ProtocolMission({ snapshot, busy, act }: SharedPanelProps) {
           <span key={protocol} className={activeStep.protocol === protocol ? "active" : ""} title={purpose}>{protocol}<small>{purpose}</small></span>
         ))}
       </div>
-      <div className="step-counter"><span>全17段階の {activeStep.index + 1}</span><b>{activeStep.title}</b></div>
-      <p>上に表示された目的を達成するため、いま担当している機器が行う操作を1つ選びます。現在運んでいるものは、段階によりARPを使った問い合わせ、DNSサーバへの質問、接続の合図、ページの要求、ページの返事のいずれかです。</p>
-      <div className="actor-line">
+      <div className="step-counter"><span>実験{snapshot.room.protocolRun ?? 1}　全17段階の {activeStep.index + 1}</span><b>{activeStep.title}</b></div>
+      <div className="actor-line" role="status">
         <span style={{ background: roleDefinition(activeStep.actorRole).accent }} />
-        {isSolo ? "いま体験する役割" : "次の担当"}: <b>{roleDefinition(activeStep.actorRole).label}</b>
-        {(isSolo || snapshot.viewer.role === activeStep.actorRole || sharedUnassignedRole) && <em>{isSolo ? "この役割として考えます" : sharedUnassignedRole ? "班で担当します" : "あなたの番です"}</em>}
+        <b>{roleDefinition(activeStep.actorRole).label}　{acting}</b>
+        {canAdvance && !isSolo && <em>{snapshot.viewer.kind === "teacher" ? "先生も進められます" : sharedUnassignedRole ? "班で選べます" : "あなたの番です"}</em>}
+        {upcoming && <small>{upcoming}</small>}
       </div>
       <fieldset className="decision-challenge" disabled={!canAdvance || busy}>
-        <legend>{pageLabel}の表示に近づけるために、この機器は次に何をする？</legend>
+        <legend>{canAdvance ? "この機器が次にすることは？" : "担当者が選ぶ操作を予想してみよう"}</legend>
         {choices.map((choice, index) => (
           <button type="button" key={choice.id} className={selectedChoiceId === choice.id ? choice.correct ? "selected correct" : "selected wrong" : ""} aria-pressed={selectedChoiceId === choice.id} onClick={() => setSelectedChoiceId(choice.id)}>
             <span>{String.fromCharCode(65 + index)}</span><b>{choice.label}</b>
@@ -414,7 +428,7 @@ function ProtocolMission({ snapshot, busy, act }: SharedPanelProps) {
           この操作で次の段階へ進む <span>→</span>
         </button>
       ) : (
-        <p className="waiting-note"><i /> 今は{roleDefinition(activeStep.actorRole).label}の担当者が操作する番です。</p>
+        <p className="waiting-note"><i /> {acting}さんが操作すると自動で次に進みます。</p>
       )}
     </div>
   );
@@ -542,7 +556,7 @@ function MissionPanel({ snapshot, busy, act }: SharedPanelProps) {
   } else if (snapshot.room.phase === "ADDRESSING") {
     content = <AddressingMission snapshot={snapshot} busy={busy} act={act} />;
   } else if (snapshot.room.phase === "PROTOCOL") {
-    content = <ProtocolMission snapshot={snapshot} busy={busy} act={act} />;
+    content = <ProtocolMission key={snapshot.room.protocolRun} snapshot={snapshot} busy={busy} act={act} />;
   } else if (snapshot.room.phase === "DIAGNOSIS") {
     content = <DiagnosisMission key={snapshot.room.diagnosisRound} snapshot={snapshot} busy={busy} act={act} />;
   } else {
@@ -550,7 +564,7 @@ function MissionPanel({ snapshot, busy, act }: SharedPanelProps) {
   }
 
   return (
-    <section className="panel mission-panel" id="mission-panel" aria-labelledby="mission-title">
+    <section className="panel mission-panel" id="mission-panel" tabIndex={-1} aria-labelledby="mission-title">
       <div className="panel-heading"><div><p className="panel-kicker">いま取り組むこと</p><h2 id="mission-title">{phase.label}</h2></div><span className="phase-number">{phase.id === "LOBBY" ? "準備" : `ステップ ${phase.index}`}</span></div>
       <p className="phase-instruction">{phase.instruction}</p>
       {content}
@@ -560,7 +574,7 @@ function MissionPanel({ snapshot, busy, act }: SharedPanelProps) {
 
 function PacketInspector({ snapshot }: { snapshot: RoomSnapshot }) {
   const index = snapshot.room.protocolIndex;
-  const protocolSteps = protocolStepsForTarget(snapshot.room.learningTarget);
+  const protocolSteps = protocolStepsForTarget(snapshot.room.learningTarget, snapshot.room.interfaceConfig.address);
   const step = protocolSteps[Math.min(index, protocolSteps.length - 1)]!;
   const complete = index >= protocolSteps.length;
   const role = snapshot.viewer.role;
@@ -570,7 +584,7 @@ function PacketInspector({ snapshot }: { snapshot: RoomSnapshot }) {
     <section className="panel packet-panel" aria-labelledby="packet-title">
       <div className="panel-heading"><div><p className="panel-kicker">流れているデータ</p><h2 id="packet-title">パケットの中身</h2></div><span className={`packet-state ${complete ? "complete" : "moving"}`}>{complete ? "到着" : "通信中"}</span></div>
       <p className="beginner-glossary"><b>パケットとは？</b> DNSへの質問、ページの要求、サーバからの返事などを、ネットワークで運びやすい大きさに分けたまとまりです。この欄には、現在どの内容を運んでいるかが表示されます。</p>
-      <div className="packet-meta"><span>データの識別名</span><b>pkt_web_001</b><span>いまの通信</span><b>{step.protocol}</b></div>
+      <div className="packet-meta"><span>通信実験</span><b>実験{snapshot.room.protocolRun ?? 1}</b><span>いまの通信</span><b>{step.protocol}</b></div>
       <div className="packet-layers">
         {layers.map((layer, layerIndex) => (
           <div className={`packet-layer layer-${layer.id}`} key={layer.id}>
@@ -639,13 +653,17 @@ function TeacherPanel({ snapshot, busy, act, session }: SharedPanelProps & { ses
         <div>
           <h3>学習段階</h3>
           <div className="teacher-phase-buttons">{PHASE_DEFINITIONS.map((phase) => <button type="button" key={phase.id} className={snapshot.room.phase === phase.id ? "active" : ""} disabled={busy} onClick={() => void act({ type: "CHANGE_PHASE", phase: phase.id })}><span>{phase.index}</span>{phase.shortLabel}</button>)}</div>
+          {snapshot.room.phase === "PROTOCOL" && snapshot.room.protocolIndex > 0 && snapshot.room.protocolIndex < 17 && (
+            <button className="secondary-button replay-protocol" type="button" disabled={busy}
+              onClick={() => void act({ type: "RESET_PROTOCOL" })}>通信実験だけを第1段階に戻す</button>
+          )}
           <label className="teacher-message">チームへの指示<div><input maxLength={240} value={message} onChange={(event) => setMessage(event.target.value)} /><button disabled={busy || !message.trim()} onClick={() => void act({ type: "TEACHER_MESSAGE", text: message })}>送信</button></div></label>
         </div>
         <div>
           <h3>役割割当　{snapshot.room.participants.filter(p => p.connectionState === "online").length}人接続中 / 定員{snapshot.room.capacity}人</h3>
           {!snapshot.room.participants.length && <p className="assignment-guide">まだ登録がありません。部屋コード {snapshot.room.code} で途中からも参加できます。</p>}
           <p className="assignment-guide">担当済みの役を選ぶと交代します。未割当の役と切断中の役は班で操作できます。</p>
-          <div className="role-assignments">{snapshot.room.participants.map((participant) => <label key={participant.id}><span>{participant.displayName}<small>{participant.connectionState === "offline" ? "切断中" : snapshot.explanations.some(e => e.phase === snapshot.room.phase && e.participantId === participant.id) ? "説明済み" : "接続中"}</small></span><select aria-label={`${participant.displayName}の担当`} value={participant.role} disabled={busy} onChange={(event) => void act({ type: "ASSIGN_ROLE", participantId: participant.id, role: event.target.value as ParticipantPublic["role"] })}>{ROLE_DEFINITIONS.map((role) => <option value={role.id} key={role.id}>{role.label}</option>)}</select></label>)}</div>
+          <div className="role-assignments">{snapshot.room.participants.map((participant) => <label key={participant.id}><span>{participant.displayName}<small>{participant.connectionState === "offline" ? "切断中" : snapshot.explanations.some(e => e.phase === snapshot.room.phase && e.participantId === participant.id && (e.phase !== "ROLES" || e.role === participant.role)) ? "説明済み" : "接続中"}</small></span><select aria-label={`${participant.displayName}の担当`} value={participant.role} disabled={busy} onChange={(event) => void act({ type: "ASSIGN_ROLE", participantId: participant.id, role: event.target.value as ParticipantPublic["role"] })}>{ROLE_DEFINITIONS.map((role) => <option value={role.id} key={role.id}>{role.label}</option>)}</select></label>)}</div>
         </div>
         <div>
           <h3>学習用の障害を起こす</h3>
@@ -665,9 +683,25 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
   const [practiceCompleted, setPracticeCompleted] = useState<Set<PracticeMilestone>>(() => new Set());
-  const [rolePracticeCompleted, setRolePracticeCompleted] = useState<Set<CoreRoleId>>(() => new Set());
+  const [localRoles, setRolePracticeCompleted] = useState<Set<CoreRoleId>>(() => new Set());
   const selection = useDiagnosisSelection(snapshot);
-  const exercise = snapshot?.room.phase === "DIAGNOSIS" ? `DIAGNOSIS:${snapshot.room.diagnosisRound}` : snapshot?.room.phase;
+  const phase = snapshot?.room.phase;
+  const run = snapshot?.room.protocolRun ?? 1;
+  const exercise = phase === "DIAGNOSIS" ? `DIAGNOSIS:${snapshot?.room.diagnosisRound}`
+    : phase === "PROTOCOL" && run > 1 ? `PROTOCOL:${run}` : phase;
+  // A newly assigned task may replace a much taller page. Avoid leaving a
+  // learner looking at the footer. Ordinary room updates never move focus.
+  const task = snapshot && `${exercise}:${snapshot.viewer.role}`;
+  const previousTask = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const changed = previousTask.current && previousTask.current !== task;
+    previousTask.current = task;
+    if (!changed || session.mode === "teacher") return;
+    const id = phase === "ROLES" ? "role-practice-current" : phase === "PROTOCOL" ? "mission-panel" : "learning-coach";
+    const section = document.getElementById(id);
+    section?.focus({preventScroll: true});
+    section?.scrollIntoView({block: "start", behavior: "instant"});
+  }, [task, phase, session.mode]);
   const practiceStorageKey = snapshot?.viewer.participantId ? `network-room-lab:practice:${snapshot.room.code}:${snapshot.viewer.participantId}:${exercise}` : undefined;
   const rolePracticeStorageKey = snapshot?.viewer.participantId ? `network-room-lab:role-practice:${snapshot.room.code}:${snapshot.viewer.participantId}` : undefined;
 
@@ -712,6 +746,10 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
   };
   const isSolo = snapshot.room.learningMode === "SOLO";
   const focusedRolePractice = snapshot.room.phase === "ROLES" && snapshot.viewer.kind !== "teacher";
+  const rolePracticeCompleted = isSolo || snapshot.viewer.kind === "teacher"
+    ? localRoles
+    : new Set(CORE_ROLE_IDS.filter(role => snapshot.explanations.some(item =>
+        item.phase === "ROLES" && item.role === role && item.participantId === snapshot.viewer.participantId)));
   const focusedSoloPhase = isSolo && snapshot.room.phase !== "ROLES";
   const investigating = snapshot.room.phase === "DIAGNOSIS";
   const reviewing = snapshot.room.phase === "REFLECTION" && snapshot.room.diagnostics.length > 0;
@@ -741,6 +779,7 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
       : undefined;
 
   const completeRolePractice = (roleId: CoreRoleId) => setRolePracticeCompleted((current) => {
+    if (!isSolo && snapshot.viewer.kind !== "teacher") return current;
     const next = new Set(current).add(roleId);
     if (rolePracticeStorageKey) tabRooms.setItem(rolePracticeStorageKey, JSON.stringify([...next]));
     return next;
@@ -764,7 +803,11 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
       <PhaseStepper snapshot={snapshot} />
       <LearningCoach lead={nextAction} />
       {snapshot.viewer.kind === "teacher" && <TeacherPanel snapshot={snapshot} busy={busy} act={act} session={session} />}
-      {!investigating && !reviewing && snapshot.room.phase !== "ROLES" && <LearningRouteMap activeNodeId={activeRouteNode} focus={routeFocus} target={snapshot.room.learningTarget} />}
+      {!investigating && !reviewing && phase !== "ROLES" && phase !== "LOBBY" &&
+        <details className="route-reference" key={phase}>
+          <summary>経路図　名前を調べる往復とページを受け取る往復</summary>
+          <LearningRouteMap activeNodeId={activeRouteNode} focus={routeFocus} target={snapshot.room.learningTarget} />
+        </details>}
       {isSolo && snapshot.room.phase !== "ROLES" && <SoloProgressControls snapshot={snapshot} busy={busy} act={act} practiceCompleted={practiceCompleted} rolePracticeCompleted={rolePracticeCompleted} />}
       {copyError && <div className="room-error" role="alert">コピーできませんでした。部屋コードは {snapshot.room.code} です。<button onClick={() => setCopyError(false)}>閉じる</button></div>}
       {error && <div className="room-error" role="alert"><span>!</span>{error}<button onClick={dismissError}>閉じる</button></div>}

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { isSameSubnet, simulateDiagnostic, validateInterfaceConfig } from "../src/shared/network";
-import { DEFAULT_LINKS } from "../src/shared/scenario";
+import { isSameSubnet, simulateDiagnostic, validateInterfaceConfig, ipv4Network } from "../src/shared/network";
+import { DEFAULT_LINKS, protocolStepsForTarget, devicesForTarget } from "../src/shared/scenario";
+import { localPracticeOutput } from "../src/shared/practice";
 import type { ActiveFault, LearningTarget } from "../src/shared/types";
 
 const learningTarget: LearningTarget = {
@@ -16,6 +17,24 @@ const learningTarget: LearningTarget = {
 };
 
 describe("network learning model", () => {
+  it("uses the configured PC for ARP, the diagram and both directions of DNS", () => {
+    const config = {address:"192.168.10.67", prefix:25, gateway:"192.168.10.1", dns:"1.1.1.1"};
+    expect(localPracticeOutput("ARP", config).lines[0]).toContain(config.address);
+    expect(devicesForTarget(learningTarget, config.address).find(d => d.id === "pc")?.address).toBe(config.address);
+    const packets = protocolStepsForTarget(learningTarget, config.address).filter(s => s.protocol === "DNS");
+    const data = JSON.stringify(packets);
+    expect(data).toContain("192.168.10.67 → 1.1.1.1");
+    expect(data).toContain("1.1.1.1 → 192.168.10.67");
+    expect(data).not.toContain("192.168.10.23");
+  });
+
+  it("calculates the entered network and rejects empty address parts", () => {
+    expect(ipv4Network("192.168.10.67", 25)).toBe("192.168.10.0/25");
+    expect(ipv4Network("192.168.10.211", 26)).toBe("192.168.10.192/26");
+    expect(ipv4Network("192.168..23", 24)).toBeUndefined();
+    expect(ipv4Network("192.168.10.23", 33)).toBeUndefined();
+  });
+
   it.each([
     ["AP_DOWN", false, false, false, false],
     ["CABLE_CUT", false, false, false, false],
@@ -35,10 +54,13 @@ describe("network learning model", () => {
     expect(ping.observations?.DNS_SERVER).toBe("問い合わせなし");
     if (type === "CABLE_CUT") expect(page.observations?.ROUTER).toBe("受信記録なし");
     if (type === "DNS_DOWN") {
+      expect(page.observations?.ROUTER).toContain("DNS宛てのみ");
       expect(page.observations?.DNS_SERVER).toContain("応答なし");
+      expect(page.observations?.CLIENT_PC).toContain("接続要求は未送信");
       expect(page.observations?.WEB_SERVER).toBe("受信記録なし");
       expect(ping.observations?.WEB_SERVER).toContain("返信");
     }
+    if (type === "WEB_DOWN") expect(page.observations?.ROUTER).toContain("DNS宛てとWeb宛て");
   });
 
   it("distinguishes a missing record from a device outside the probe path", () => {
@@ -47,6 +69,30 @@ describe("network learning model", () => {
     expect(run("PING", "192.168.10.1")?.WEB_SERVER).toBe("この通信の宛先外");
     expect(run("NSLOOKUP", learningTarget.hostname)?.WEB_SERVER).toBe("この通信の宛先外");
     expect(run("PING", learningTarget.primaryIpv4)?.WEB_SERVER).toContain("返信");
+  });
+
+  it("never invents replies for an unknown IP, and uses all addresses from this room", () => {
+    const run = (tool: "TRACEROUTE" | "PING" | "HTTPS", target: string) => simulateDiagnostic(
+      tool, target, [], "p", "", "id", {learningTarget: {...learningTarget, ipv4Addresses: [learningTarget.primaryIpv4, "192.0.2.22"]}},
+    );
+    for (const tool of ["PING", "TRACEROUTE", "HTTPS"] as const) {
+      const miss = run(tool, "203.0.113.42");
+      expect(miss.success).toBe(false);
+      expect(miss.output.join(" ")).not.toMatch(/reply from|200 OK/);
+      expect(miss.observations?.WEB_SERVER).toBe("この通信の宛先外");
+    }
+    expect(run("PING", "192.0.2.22").observations?.WEB_SERVER).toContain("返信");
+    expect(run("HTTPS", "EXAMPLE.COM").success).toBe(true);
+  });
+
+  it("separates name lookup from sending an HTTPS request over a broken server link", () => {
+    const run = (link: string) => simulateDiagnostic("HTTPS", "example.com", [], "p", "", "id", {
+      learningTarget, links: DEFAULT_LINKS.map(item => ({ ...item, up: item.id !== link })),
+    });
+    expect(run("internet-dns").observations?.CLIENT_PC).toContain("接続要求は未送信");
+    expect(run("internet-web").observations?.CLIENT_PC).not.toContain("未送信");
+    expect(run("internet-web").observations?.DNS_SERVER).toContain("返信");
+    expect(run("internet-web").observations?.WEB_SERVER).toBe("受信記録なし");
   });
 
   it("distinguishes local and remote IPv4 networks", () => {

@@ -43,7 +43,7 @@ export function learningLead(
   if (phase === "ROLES") {
     const remaining = CORE_ROLE_IDS.filter((roleId) => !rolePracticeCompleted.has(roleId)).length;
     if (isSolo && remaining === 0) {
-      return { title: "緑色の「機器構成へ進む」を押します", detail: "6つの役割は完了しています。役割ラボの一番上に完了ボタンがあります。", after: "機器がつながる順番を確かめます。", targetId: "role-practice-lab", targetLabel: "完了ボタンへ", state: "action" };
+      return { title: "「機器構成へ進む」を押します", detail: "6つの役割は完了しています。役割ラボの一番上に完了ボタンがあります。", after: "機器がつながる順番を確かめます。", targetId: "role-practice-lab", targetLabel: "完了ボタンへ", state: "action" };
     }
     if (snapshot.viewer.kind === "teacher") {
       return { title: "参加者へ役割を割り当てます", detail: "先生用パネルで担当を確認し、準備ができたら次のフェーズへ進めます。", after: "各担当が同じ構成図を見られます。", targetId: "teacher-panel", targetLabel: "先生用パネルへ", state: "action" };
@@ -51,7 +51,7 @@ export function learningLead(
     if (!isSolo && snapshot.viewer.role && rolePracticeCompleted.has(snapshot.viewer.role as CoreRoleId)) {
       return { title: "担当の説明を共有しました", detail: "ほかの機器の担当者と説明を読み比べましょう。", after: "先生が次の段階に進めます。", targetId: "role-practice-current", targetLabel: "説明へ", state: "complete" };
     }
-    return { title: "青く表示された「次にやること」だけを進めます", detail: isSolo ? `残り${remaining}役です。役割・情報・操作・結果・説明の5段階を、上から1つずつ進めます。` : "担当機器の目的を確認してから、情報・操作・結果・説明の順に進めます。", after: "完了すると次の役割または機器構成へ進めます。", targetId: "role-practice-current", targetLabel: "現在の課題へ", state: "action" };
+    return { title: "担当する機器の仕事を確かめます", detail: isSolo ? `残り${remaining}役です。役割・情報・操作・結果・説明の5段階を、上から1つずつ進めます。` : "担当機器の目的を確認してから、情報・操作・結果・説明の順に進めます。", after: "完了すると次の役割または機器構成へ進めます。", targetId: "role-practice-current", targetLabel: "現在の課題へ", state: "action" };
   }
 
   if (phase === "PROTOCOL" && snapshot.room.protocolIndex < protocolSteps.length &&
@@ -69,7 +69,13 @@ export function learningLead(
       const step = protocolSteps[snapshot.room.protocolIndex]!;
       const actorAssigned = snapshot.room.participants.find((participant) => participant.role === step.actorRole);
       if (!canOperate(snapshot.room.participants, snapshot.viewer, [step.actorRole])) {
-        return { title: `${roleDefinition(step.actorRole).label}の操作を待ちます`, detail: `担当者が進めると画面は自動で更新されます。その間、経路図で「${step.title}」を行っている機器の位置を見ます。`, after: "自分の担当になったら選択肢が押せるようになります。", targetId: "topology-panel", targetLabel: "現在地を見る", state: "waiting" };
+        const mine = protocolSteps.slice(step.index + 1).find(s => s.actorRole === snapshot.viewer.role);
+        return {
+          title: `第${step.index + 1}段階　${actorAssigned?.displayName}さん（${roleDefinition(step.actorRole).shortLabel}）の番です`,
+          detail: `「${step.title}」の後、何がどの機器に届くか考えましょう。`,
+          after: mine ? `次の担当は第${mine.index + 1}段階の${mine.protocol}です。` : "担当者が進めると画面が切り替わります。",
+          targetId: "topology-panel", targetLabel: "現在地を見る", state: "waiting",
+        };
       }
       return snapshot.viewer.role === step.actorRole
         ? { title: `あなたの番です。全17段階の${step.index + 1}で、操作を1つ選びます`, detail: `${pageLabel}の表示に近づけるため、「${step.title}」を行う操作をA・B・Cから選びます。`, after: "目的に合う操作を選ぶと、次の通信段階へ進みます。", targetId: "mission-panel", targetLabel: "選択肢へ", state: "action" }

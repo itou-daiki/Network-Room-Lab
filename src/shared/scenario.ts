@@ -148,8 +148,9 @@ export const DEVICES: DeviceDefinition[] = [
   { id: "web", type: "web", label: "Webサーバ", role: "WEB_SERVER", address: "203.0.113.80" },
 ];
 
-export function devicesForTarget(target: LearningTarget): DeviceDefinition[] {
-  return DEVICES.map((device) => device.id === "web" ? { ...device, address: target.primaryIpv4 } : { ...device });
+export function devicesForTarget(target: LearningTarget, pcAddress?: string): DeviceDefinition[] {
+  return DEVICES.map((device) => device.id === "web" ? { ...device, address: target.primaryIpv4 }
+    : device.id === "pc" && pcAddress ? { ...device, address: pcAddress } : { ...device });
 }
 
 export const DEFAULT_LINKS: TopologyLink[] = [
@@ -256,12 +257,12 @@ export const PROTOCOL_STEPS: ProtocolStep[] = [
   step(16, "HTTPS", "Webサーバから届いたページのデータを、ブラウザに表示する", "PCはTLSの暗号化を解除し、TCPで分けて運ばれた受信データを正しい順番に戻します。ブラウザがHTMLを読み取り、学習指導要領ページを画面に表示します。", "CLIENT_PC", "pc", "FORWARD_PACKET", 62),
 ];
 
-export function protocolStepsForTarget(target: LearningTarget): ProtocolStep[] {
+export function protocolStepsForTarget(target: LearningTarget, pcAddress = "192.168.10.23"): ProtocolStep[] {
   return PROTOCOL_STEPS.map((protocolStep) => ({
     ...protocolStep,
     title: materializeTargetText(protocolStep.title, target),
     description: materializeTargetText(protocolStep.description, target),
-    layers: protocolStep.layers.map((layer) => ({ ...layer, value: materializeTargetText(layer.value, target) })),
+    layers: protocolStep.layers.map((layer) => ({ ...layer, value: materializeTargetText(layer.value.replaceAll("192.168.10.23", pcAddress), target) })),
   }));
 }
 

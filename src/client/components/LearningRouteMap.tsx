@@ -145,14 +145,13 @@ export function LearningRouteMap({ activeNodeId, focus = "all", compact = false,
                 <i aria-hidden="true">→</i>
                 <div><span>この往復のゴール</span><p><b>{route.roundGoal}</b></p></div>
               </div>
-              <div className="route-scroll" tabIndex={0} aria-label={`${route.title}の経路。横にスクロールして確認できます。`}>
-                <p className="route-scroll-hint">左右に動かして、1番のPCから6番の{route.destination.label}まで順番に確認できます</p>
+              <div className="route-scroll" aria-label={`${route.title}の経路`}>
                 <div className="route-outbound"><span>行き：PC → {route.destination.label}</span><b>{route.outbound}</b><i aria-hidden="true">→</i></div>
                 <ol className="route-track">
                   {nodes.map((node, index) => {
                     const isActive = focused && activeNodeId === node.id;
                     return (
-                      <li className={isActive ? "active" : ""} key={node.id}>
+                      <li aria-current={isActive ? "step" : undefined} className={isActive ? "active" : ""} key={node.id}>
                         <div className="route-node">
                           <span>{index + 1}</span>
                           <b>{node.id === "router" ? "ルータ" : node.label}</b>

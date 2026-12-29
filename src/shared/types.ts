@@ -175,6 +175,8 @@ export type DiagnosticEvidence = Pick<DiagnosticResult, "id" | "investigation" |
 
 export interface SharedExplanation {
   evidence?: DiagnosticEvidence;
+  role?: RoleId;
+  protocolRun?: number;
   participantId: string;
   displayName: string;
   phase: RoomPhase;
@@ -200,6 +202,7 @@ export interface RoomPublicState {
   links: TopologyLink[];
   interfaceConfig: InterfaceConfig;
   protocolIndex: number;
+  protocolRun?: number;
   diagnosisRound?: number;
   configured?: boolean;
   activeFaults: ActiveFault[];
@@ -287,7 +290,7 @@ export type ClientAction =
   | { type: "INJECT_FAULT"; faultType: FaultType }
   | { type: "CLEAR_FAULT"; faultType?: FaultType }
   | { type: "RUN_DIAGNOSTIC"; tool: DiagnosticTool; target: string }
-  | { type: "SUBMIT_EXPLANATION"; phase: RoomPhase; text: string; diagnosticId?: string }
+  | { type: "SUBMIT_EXPLANATION"; phase: RoomPhase; text: string; diagnosticId?: string; role?: RoleId }
   | { type: "SUBMIT_REFLECTION"; promptId: string; text: string }
   | { type: "TEACHER_MESSAGE"; text: string }
   | { type: "START_QUIZ" }

@@ -1,9 +1,9 @@
 import { tabRooms } from "../roomStorage";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { CORE_ROLE_IDS, ROLE_STAGE_TERM_IDS, rolePracticesForTarget, roleReadingGuidesForTarget, type CoreRoleId, type RolePracticeStage } from "../../shared/rolePractice";
 import { targetPageShortLabel } from "../../shared/learningTarget";
-import { learningScenarioGoal, roleDefinition } from "../../shared/scenario";
+import { roleDefinition } from "../../shared/scenario";
 import type { ClientAction, RoomSnapshot } from "../../shared/types";
 import { ContextTerms } from "./Glossary";
 import { LearningRouteMap } from "./LearningRouteMap";
@@ -30,13 +30,14 @@ export function RolePracticeLab({ snapshot, completed, onComplete, act, busy = f
   const target = snapshot.room.learningTarget;
   const practices = rolePracticesForTarget(target);
   const readingGuides = roleReadingGuidesForTarget(target);
-  const goal = learningScenarioGoal(target);
   const assignedPractice = snapshot.viewer.role ? practices.find((practice) => practice.role === snapshot.viewer.role) : undefined;
   const isSolo = snapshot.room.learningMode === "SOLO";
   const canBrowseRoles = snapshot.viewer.kind === "teacher" || snapshot.viewer.role === "OBSERVER";
   const firstIncompleteRole = CORE_ROLE_IDS.find((roleId) => !completed.has(roleId));
-  const initialRole = isSolo ? firstIncompleteRole ?? CORE_ROLE_IDS[0]! : assignedPractice?.role ?? CORE_ROLE_IDS[0]!;
-  const [activeRole, setActiveRole] = useState<CoreRoleId>(initialRole);
+  const [selectedRole, setSelectedRole] = useState<CoreRoleId>();
+  const activeRole = isSolo || canBrowseRoles
+    ? selectedRole ?? firstIncompleteRole ?? CORE_ROLE_IDS[0]!
+    : assignedPractice?.role;
   const [introduced, setIntroduced] = useState<Partial<Record<CoreRoleId, boolean>>>({});
   const [observed, setObserved] = useState<Partial<Record<CoreRoleId, boolean>>>({});
   const [selections, setSelections] = useState<Partial<Record<CoreRoleId, string>>>({});
@@ -44,23 +45,17 @@ export function RolePracticeLab({ snapshot, completed, onComplete, act, busy = f
   const [explanations, setExplanations] = useState<Partial<Record<CoreRoleId, string>>>({});
   const [hints, setHints] = useState<Partial<Record<CoreRoleId, boolean>>>({});
 
-  useEffect(() => {
-    if (!isSolo && !canBrowseRoles && assignedPractice) {
-      setActiveRole(assignedPractice.role);
-      return;
-    }
-    if (isSolo && firstIncompleteRole && completed.has(activeRole)) setActiveRole(firstIncompleteRole);
-  }, [activeRole, assignedPractice?.role, canBrowseRoles, completed, firstIncompleteRole, isSolo]);
-
   const practice = practices.find((item) => item.role === activeRole) ?? practices[0]!;
   const role = roleDefinition(practice.role);
   const selected = practice.choices.find((choice) => choice.id === selections[practice.role]);
   const savedKey = `network-room-lab:role-note:${snapshot.room.code}:${snapshot.viewer.participantId}:${practice.role}`;
-  const savedNote = snapshot.explanations.find(item => item.phase === "ROLES" &&
+  const savedNote = snapshot.explanations.find(item => item.phase === "ROLES" && item.role === practice.role &&
     item.participantId === snapshot.viewer.participantId && item.text.startsWith(`【${role.label}】`));
-  const explanation = explanations[practice.role] ?? savedNote?.text.slice(role.label.length + 2) ?? tabRooms.getItem(savedKey) ?? "";
+  const saved = savedNote?.text.slice(role.label.length + 2) ?? tabRooms.getItem(savedKey) ?? "";
+  const explanation = explanations[practice.role] ?? saved;
+  const unchanged = saved === explanation.trim();
   const explanationReady = explanation.trim().length >= 10 && explanation.trim() !== practice.sentenceStarter;
-  const isComplete = completed.has(practice.role);
+  const isComplete = completed.has(practice.role) || Boolean(savedNote);
   const completedCount = CORE_ROLE_IDS.filter((roleId) => completed.has(roleId)).length;
   const allComplete = completedCount === CORE_ROLE_IDS.length;
   const roleExplanations = snapshot.explanations.filter((item) => item.phase === "ROLES");
@@ -71,7 +66,7 @@ export function RolePracticeLab({ snapshot, completed, onComplete, act, busy = f
   const currentStage = !hasIntroduction ? 1 : !hasObserved ? 2 : !hasCorrectDecision ? 3 : !hasReviewedResult ? 4 : 5;
   const currentStageTerms = ROLE_STAGE_TERM_IDS[practice.role][currentStage as RolePracticeStage];
   const currentAction = isComplete
-    ? { title: "この役割は完了しています", detail: !isSolo && !canBrowseRoles ? "チームの説明を読み比べながら、次の段階を待ちましょう。" : allComplete ? "上の緑色のボタンから機器構成へ進みます。" : "上の役割一覧で「いまここ」と表示された次の役割へ進みます。" }
+    ? { title: "この役割の説明を見直せます", detail: !isSolo && !canBrowseRoles ? "チームの説明を読み比べながら、次の段階を待ちましょう。" : allComplete ? "上の「機器構成へ進む」から先へ進みます。" : "上の役割一覧で「いまここ」と表示された次の役割へ進みます。" }
     : currentStage === 1
       ? { title: `まず「${role.label}」の役割と今回のゴールを確認します`, detail: "身近な例と「いま起きたこと」を読み、何を達成する役割なのかをつかみます。専門用語は次の段階で説明します。" }
       : currentStage === 2
@@ -94,16 +89,16 @@ export function RolePracticeLab({ snapshot, completed, onComplete, act, busy = f
 
   const finishRole = async () => {
     if (!isSolo && snapshot.viewer.kind === "participant") {
-      await act({ type: "SUBMIT_EXPLANATION", phase: "ROLES", text: `【${role.label}】${explanation.trim()}` });
+      await act({ type: "SUBMIT_EXPLANATION", phase: "ROLES", role: practice.role, text: `【${role.label}】${explanation.trim()}` });
     }
     if (snapshot.viewer.kind === "participant") tabRooms.setItem(savedKey, explanation.trim());
     onComplete(practice.role);
-    if (canMoveToNextRole && nextIncompleteRole) setActiveRole(nextIncompleteRole);
+    if (!isComplete && canMoveToNextRole && nextIncompleteRole) setSelectedRole(nextIncompleteRole);
   };
 
   const addKeyword = (keyword: string) => {
     setExplanations((current) => {
-      const before = current[practice.role]?.trimEnd() ?? "";
+      const before = explanation.trimEnd();
       if (before.includes(keyword)) return current;
       return { ...current, [practice.role]: `${before}${before ? "、" : ""}${keyword}` };
     });
@@ -111,33 +106,17 @@ export function RolePracticeLab({ snapshot, completed, onComplete, act, busy = f
 
   const chooseRole = (roleId: CoreRoleId) => {
     const unlocked = canBrowseRoles || !isSolo || completed.has(roleId) || roleId === firstIncompleteRole;
-    if (unlocked) setActiveRole(roleId);
+    if (unlocked) setSelectedRole(roleId);
   };
 
   return (
     <section className="panel role-practice-panel" id="role-practice-lab" aria-labelledby="role-practice-title">
       <div className="panel-heading role-practice-heading">
-        <div><p className="panel-kicker">画面の案内どおりに1つずつ</p><h2 id="role-practice-title">機器になって、通信を動かそう</h2></div>
+        <div><p className="panel-kicker">役割確認</p><h2 id="role-practice-title">機器になって、通信を動かそう</h2></div>
         <span>{isSolo || canBrowseRoles ? `${completedCount} / ${CORE_ROLE_IDS.length} 役割完了` : isComplete ? "担当役割を完了" : "担当役割を学習中"}</span>
       </div>
 
-      <div className="role-overall-goal" role="note">
-        <span>この実習全体のゴール</span>
-        <div><h3>{goal.title}</h3><code>{goal.url}</code><p>{goal.detail}</p></div>
-      </div>
-
-      <div className="role-sequence-note" role="note">
-        <span>役割番号について</span>
-        <p><b>1〜6は、機器の仕事を学ぶ順番です。</b>通信が実際に進む順番ではありません。ここでは各機器の代表的な場面を体験し、後の「通信実験」で質問・要求・返事が進む順番を17段階で確かめます。</p>
-      </div>
-
-      <LearningRouteMap
-        target={target}
-        compact
-        activeNodeId={ROLE_ROUTE_NODE[practice.role]}
-        focus={practice.role === "DNS_SERVER" ? "dns" : practice.role === "WEB_SERVER" ? "web" : practice.role === "ROUTER" ? "gateway" : "all"}
-      />
-
+      <p className="role-order">1〜6は役割を学ぶ順番です。実際の通信の順番は「通信実験」で確かめます。</p>
       {allComplete && (
         <div className="role-all-complete" role="status">
           <span>✓</span>
@@ -168,6 +147,16 @@ export function RolePracticeLab({ snapshot, completed, onComplete, act, busy = f
         </div>
       )}
 
+      <details className="route-reference">
+        <summary>DNSへの問い合わせとページ取得の経路図</summary>
+        <LearningRouteMap
+          target={target}
+          compact
+          activeNodeId={ROLE_ROUTE_NODE[practice.role]}
+          focus={practice.role === "DNS_SERVER" ? "dns" : practice.role === "WEB_SERVER" ? "web" : practice.role === "ROUTER" ? "gateway" : "all"}
+        />
+      </details>
+
       <div className="role-practice-stage" aria-label={`5段階のうち${currentStage}段階目`}>
         {[
           [1, "役割", "目的を知る"],
@@ -182,7 +171,7 @@ export function RolePracticeLab({ snapshot, completed, onComplete, act, busy = f
         ))}
       </div>
 
-      <div className="inline-learning-lead" id="role-practice-current" role="status">
+      <div className="inline-learning-lead" id="role-practice-current" tabIndex={-1} role="status">
         <span>次にやること</span><div><b>{currentAction.title}</b><p>{currentAction.detail}</p></div>
       </div>
 
@@ -257,20 +246,19 @@ export function RolePracticeLab({ snapshot, completed, onComplete, act, busy = f
           <header className="success"><span>5</span><div><small>目的と結果をつなげて説明します</small><h3>{practice.explainPrompt}</h3><p>正解の文章を暗記するのではなく、なぜこの操作が必要だったかを自分の言葉で1文にします。</p></div></header>
           <div className="beginner-explanation">
             <small>説明を作る手助け</small>
-            <h3>{practice.explainPrompt}</h3>
             <p>下の「書き出し」や「使える言葉」を押しても構いません。</p>
-            <button type="button" className="sentence-starter" onClick={() => setExplanations((current) => ({ ...current, [practice.role]: current[practice.role]?.trim() ? current[practice.role] : practice.sentenceStarter }))}><span>書き出し</span>{practice.sentenceStarter}…</button>
+            <button type="button" className="sentence-starter" onClick={() => setExplanations((current) => ({ ...current, [practice.role]: explanation.trim() ? explanation : practice.sentenceStarter }))}><span>書き出し</span>{practice.sentenceStarter}…</button>
             <div className="keyword-helper"><span>使える言葉</span>{practice.explainKeywords.map((keyword) => <button type="button" key={keyword} onClick={() => addKeyword(keyword)}>＋ {keyword}</button>)}</div>
             <label>
               あなたの説明
-              <textarea rows={3} maxLength={998 - role.label.length} readOnly={isComplete} value={explanation} onChange={(event) => setExplanations((current) => ({ ...current, [practice.role]: event.target.value }))} placeholder="上の書き出しを押して、続きを書いてみましょう。" />
+              <textarea rows={3} maxLength={998 - role.label.length} readOnly={busy} value={explanation} onChange={(event) => setExplanations((current) => ({ ...current, [practice.role]: event.target.value }))} placeholder="上の書き出しを押して、続きを書いてみましょう。" />
               <small className={explanationReady ? "ready" : ""}>{explanation.trim() === practice.sentenceStarter ? "書き出しの続きに、使える言葉を1つ足してみましょう" : `${explanation.trim().length}文字 / 10文字以上で完了できます`}</small>
             </label>
           </div>
 
           <div className="role-finish-actions">
             {!isComplete && <button type="button" className="text-button" onClick={() => setResultReviewed((current) => ({ ...current, [practice.role]: false }))}>← 操作後の結果へ戻る</button>}
-            <button type="button" className="primary-button" disabled={busy || !explanationReady || isComplete} onClick={() => void finishRole().catch(() => undefined)}>{isComplete ? "✓ この役割は完了済み" : canMoveToNextRole ? "この役割を完了して、次へ →" : !isSolo && snapshot.viewer.kind === "participant" ? "説明を共有して、実習を完了する" : "この役割の実習を完了する"}</button>
+            <button type="button" className="primary-button" disabled={busy || !explanationReady || (isComplete && unchanged)} onClick={() => void finishRole().catch(() => undefined)}>{isComplete ? unchanged ? "✓ この役割は完了済み" : "この役割の説明を更新" : canMoveToNextRole ? "この役割を完了して、次へ →" : !isSolo && snapshot.viewer.kind === "participant" ? "説明を共有して、実習を完了する" : "この役割の実習を完了する"}</button>
           </div>
 
           {!isSolo && (
@@ -280,7 +268,7 @@ export function RolePracticeLab({ snapshot, completed, onComplete, act, busy = f
               {roleExplanations.length === 0
                 ? <p className="shared-explanations-empty">まだ説明はありません。あなたの説明を共有すると、ここに表示されます。</p>
                 : <div className="shared-explanation-list">{roleExplanations.map((item) => (
-                    <article key={`${item.participantId}-${item.phase}`} className={item.participantId === snapshot.viewer.participantId ? "mine" : ""}>
+                    <article key={`${item.participantId}-${item.role}`} className={item.participantId === snapshot.viewer.participantId ? "mine" : ""}>
                       <header><b>{item.displayName}</b>{item.participantId === snapshot.viewer.participantId && <span>自分</span>}<time>{new Date(item.submittedAt).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}</time></header>
                       <p>{item.text}</p>
                     </article>

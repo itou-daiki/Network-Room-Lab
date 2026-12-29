@@ -272,6 +272,46 @@ describe("Network Room API", () => {
     expect(JSON.stringify(state)).not.toContain("a".repeat(64));
   });
 
+  it("keeps each role's explanation through a swap and edits only that role", async () => {
+    const {code, teacherToken} = await createTestRoom();
+    const pc = await join(code, "星");
+    await join(code, "月");
+    const submit = (version: number, role: string, text: string) => action(code, pc.participantToken, version, {
+      type: "SUBMIT_EXPLANATION", phase: "ROLES", role, text,
+    });
+    await action(code, teacherToken, 3, { type: "CHANGE_PHASE", phase: "ROLES" });
+    expect((await submit(4, "CLIENT_PC", "出口に渡すための宛先を調べた。")).status).toBe(200);
+    await action(code, teacherToken, 5, { type: "ASSIGN_ROLE", participantId: pc.participantId, role: "ACCESS_POINT" });
+    expect((await submit(6, "CLIENT_PC", "交代前の担当から遅れて提出した。")).status).toBe(409);
+    expect((await submit(6, "ACCESS_POINT", "無線から有線に載せ替えた。")).status).toBe(200);
+    expect((await submit(7, "ACCESS_POINT", "無線から有線へ宛先を変えずに転送した。")).status).toBe(200);
+    const {explanations} = await snapshot(code, teacherToken);
+    expect(explanations).toHaveLength(2);
+    expect(explanations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "CLIENT_PC", text: expect.stringContaining("出口") }),
+      expect.objectContaining({ role: "ACCESS_POINT", text: expect.stringContaining("変えずに") }),
+    ]));
+  });
+
+  it("starts a clean protocol run without losing earlier explanations from the export", async () => {
+    const {code, teacherToken} = await createTestRoom();
+    const pc = await join(code, "星");
+    await action(code, teacherToken, 2, { type: "CHANGE_PHASE", phase: "PROTOCOL" });
+    await action(code, pc.participantToken, 3, { type: "ADVANCE_PROTOCOL", decision: "ARP" });
+    const share = { type: "SUBMIT_EXPLANATION", phase: "PROTOCOL", text: "前の実験では名前から住所を調べた。" };
+    expect((await action(code, pc.participantToken, 4, share)).status).toBe(200);
+    await action(code, teacherToken, 5, { type: "RESET_PROTOCOL" });
+    const after = await snapshot(code, pc.participantToken);
+    expect(after.room).toMatchObject({ protocolIndex: 0, protocolRun: 2 });
+    expect(after.explanations).toHaveLength(0);
+    expect((await action(code, pc.participantToken, 5, share)).status).toBe(409);
+    expect((await action(code, pc.participantToken, 6, {...share, text: "今の実験では相手の住所を直接指定した。"})).status).toBe(200);
+    const exported = await SELF.fetch(`http://example.com/api/rooms/${code}/export?format=json`, {
+      headers: { Authorization: `Bearer ${teacherToken}` },
+    });
+    expect((await exported.json<RoomSnapshot>()).explanations.map(e => e.protocolRun)).toEqual([1, 2]);
+  });
+
   it("accepts concurrent role explanations but rejects a stale overwrite and an old phase", async () => {
     const { code, teacherToken } = await createTestRoom();
     const classmates = await Promise.all(["端末", "中継"].map((name) => join(code, name)));

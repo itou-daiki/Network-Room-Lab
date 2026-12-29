@@ -873,3 +873,66 @@ progress, progress::-webkit-progress-bar { @apply bg-slate-200; }
 .diagnosis-report a { display: block; padding: 8px 0; color: var(--deep); text-decoration: underline; text-underline-offset: 3px; }
 .diagnosis-record .diagnosis-report { margin: 0 12px 12px; }
 .record-content .record-caution { padding-left: .8rem; border-left: 3px solid var(--deep); }
+
+/* Keep optional references near the task without pushing the controls below two full diagrams. */
+.target-reference, .room-shell > .route-reference {
+  max-width:1550px; width:calc(100% - 2rem); margin:10px auto;
+}
+.target-reference summary, .route-reference summary {
+  color:var(--deep); font-weight:700; font-size:.925rem; padding:.7rem .3rem;
+  cursor:pointer; line-height:1.5; overflow-wrap:anywhere;
+}
+.target-reference summary span { color:var(--muted); font-weight:500; }
+.target-reference .learning-target-summary { width:100%; margin:4px 0; }
+.role-order, .role-practice-panel .route-reference { margin:10px 16px; font-size:.9rem; line-height:1.6; color:var(--muted); }
+.learning-coach, .role-practice-tabs, .protocol-mission, .route-lane { scroll-margin-top:190px; }
+#learning-coach { scroll-margin-top:80px; }
+.actor-line { flex-wrap:wrap; overflow-wrap:anywhere; }
+.actor-line small { font-size:.875rem; color:var(--muted); line-height:1.5; }
+.replay-protocol { margin-top:10px; }
+.topology-device b, .topology-device small, .topology-device em, .topology-legend,
+.packet-meta b, .packet-meta span, .packet-layer small { font-size:.75rem; }
+.packet-layer b, .packet-progress > div { font-size:.875rem; line-height:1.55; overflow-wrap:anywhere; }
+.packet-layer b { color:#17283d; }
+.packet-layer small { font-weight:700; color:#334155; }
+.topology-device { width:114px; flex-basis:114px; }
+.server-branch .topology-device { width:136px; flex-basis:136px; }
+.server-branch { gap:22px; }
+.decision-challenge:disabled button:disabled { opacity:1; background:var(--color-slate-50); cursor:default; }
+.topology-mainline { min-width:max-content; }
+.topology-device small { overflow-wrap:anywhere; }
+.topology-canvas:focus-visible { outline:2px solid var(--deep); outline-offset:-3px; }
+.learning-route-map { container-type:inline-size; }
+.route-lane.muted { opacity:1; }
+.route-node > small, .route-outbound > b, .route-return > b, .route-after-return > b { font-size:.83rem; }
+.route-node > em, .route-node > strong, .route-node > mark, .route-outbound > span, .route-return > span { font-size:.74rem; }
+.route-track, .route-outbound, .route-return, .route-return-track, .route-after-return { min-width:0; overflow-wrap:anywhere; }
+.route-node { overflow-wrap:anywhere; }
+@container (max-width: 1060px) {
+  .route-lanes { padding:8px; }
+  .route-scroll { padding:10px; }
+  .route-outbound, .route-return, .route-after-return { display:grid; grid-template-columns:minmax(0,1fr); justify-items:start; }
+  .route-outbound > i, .route-return > i { display:none; }
+  .route-track { flex-direction:column; gap:4px; }
+  .route-track > li { flex-direction:column; align-items:stretch; }
+  .route-track .route-node { min-height:0; display:grid; grid-template-columns:26px 1fr; gap:4px 9px; align-items:center; padding:10px; }
+  .route-node > b, .route-node > small, .route-node > em, .route-node > mark { margin:0; grid-column:2; }
+  .route-node > strong { position:static; width:fit-content; grid-column:2; }
+  .route-arrow { transform:rotate(90deg); align-self:center; line-height:1; }
+  .route-return-track { display:flex; flex-direction:column-reverse; align-items:stretch; gap:4px; }
+  .route-return-track > li { flex-direction:column-reverse; gap:4px; }
+  .route-return-track > li > span { font-size:.84rem; width:100%; }
+  .route-return-track > li > i { transform:rotate(-90deg); line-height:1; }
+}
+@media (max-width:860px) {
+  .role-practice-tabs, .protocol-mission, .route-lane, #mission-panel, #topology-panel, #role-practice-current { scroll-margin-top:84px; }
+  .target-reference, .room-shell > .route-reference { width:calc(100% - 20px); margin-block:4px; }
+}
+@media (prefers-color-scheme:dark) {
+  :root { --color-amber-950:#fff1dc; --color-emerald-950:#dcfff0; --color-red-950:#ffe2e6; }
+  .role-analogy p { color:var(--ink); }
+}
+
+.address-form .subnet-check { display:grid; grid-template-columns: minmax(0,1fr) auto; gap:.45rem; font-size:.875rem; }
+.address-form .subnet-check :is(span,b) { font-size:.85rem; white-space:normal; overflow-wrap:anywhere; }
+.packet-progress b { white-space:nowrap; }

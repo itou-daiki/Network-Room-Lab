@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 
 const { localWorker } = require("./local-worker.cjs");
 
-async function lesson() {
+async function withLab(run) {
   const browser = await (process.env.BROWSER === "webkit" ? webkit : chromium).launch({ timeout: 120000 });
   const worker = localWorker();
   const errors = [];
@@ -112,6 +112,18 @@ async function lesson() {
           .waitFor();
       }
     };
+    await run({origin, open, shot, share, tryRole, advance, command, respond});
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    await worker.dispose();
+  }
+}
+
+module.exports = { withLab };
+
+if (require.main === module) {
+  withLab(async ({origin, open, shot, share, tryRole, advance, command, respond}) => {
     const h = await open(1280);
     await h.getByRole("tab", { name: "通信実験を作成" }).click();
     await h.locator("input[type=url]").fill("https://example.com/lesson");
@@ -315,16 +327,8 @@ async function lesson() {
     await respond(s);
     await shot(s, "reflection", ".reflection-form");
     console.log("solo done");
-    assert.deepEqual(errors, []);
-  } catch (e) {
-    console.log("error", e);
-    throw e;
-  } finally {
-    await browser.close();
-    await worker.dispose();
-  }
+  }).catch((e) => {
+    console.error(e);
+    process.exitCode = 1;
+  });
 }
-lesson().catch((e) => {
-  console.error(e);
-  process.exitCode = 1;
-});

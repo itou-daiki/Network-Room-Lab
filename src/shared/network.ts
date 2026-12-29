@@ -13,6 +13,7 @@ import type {
 function parseIpv4(value: string): number[] | null {
   const parts = value.trim().split(".");
   if (parts.length !== 4) return null;
+  if (parts.some(part => !/^(0|[1-9]\d{0,2})$/.test(part))) return null;
   const octets = parts.map((part) => Number(part));
   if (octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return null;
   return octets;
@@ -20,6 +21,16 @@ function parseIpv4(value: string): number[] | null {
 
 export function isValidIpv4(value: string): boolean {
   return parseIpv4(value) !== null;
+}
+
+export function ipv4Network(address: string, prefix: number): string | undefined {
+  const octets = parseIpv4(address);
+  if (!octets || !Number.isInteger(prefix) || prefix < 1 || prefix > 30) return;
+  const network = octets.map((octet, index) => {
+    const bits = Math.min(8, Math.max(0, prefix - 8 * index));
+    return octet & (255 << (8 - bits));
+  });
+  return `${network.join(".")}/${prefix}`;
 }
 
 export function isSameSubnet(left: string, right: string, prefix: number): boolean {
@@ -93,6 +104,7 @@ export function simulateDiagnostic(
   let output: string[] = [];
   let inference = "確認用の通信は目的地まで届き、返事もPCへ戻りました。この結果から、途中の接続と経路は使えると判断できます。Webページ自体が正常かは、HTTPSの確認結果と分けて考えます。";
 
+  target = target.trim().toLowerCase();
   const targetIsIp = isValidIpv4(target);
   const gatewayTarget = target === "192.168.10.1" && (tool === "PING" || tool === "TRACEROUTE");
   const needsDns = tool === "NSLOOKUP" || !targetIsIp;
@@ -107,6 +119,19 @@ export function simulateDiagnostic(
   const targetHostname = learningTarget?.hostname ?? "www.mext.go.jp";
   const targetTtl = learningTarget?.dnsTtl ?? 300;
   const pageLabel = learningTarget ? targetPageShortLabel(learningTarget) : "学習指導要領ページ";
+  const webAddress = target === targetAddress || learningTarget?.ipv4Addresses.includes(target);
+  if (targetIsIp && !gatewayTarget && (!webAddress || tool === "HTTPS" || tool === "NSLOOKUP")) {
+    const expected = tool === "HTTPS" || tool === "NSLOOKUP" ? targetHostname : targetAddress;
+    return {
+      id, tool, target, createdAt: now, actorId, success: false,
+      output: [`${target} はこの教材の確認対象外です。送信していません。`, `この課題の宛先：${expected}`],
+      inference: "通信を試していないため、届くかどうかは判断できません。",
+      observations: {
+        CLIENT_PC: "対象外のため未送信", ACCESS_POINT: "通信なし", L2_SWITCH: "通信なし",
+        ROUTER: "通信なし", DNS_SERVER: "問い合わせなし", WEB_SERVER: "この通信の宛先外",
+      },
+    };
+  }
 
   // One simulated exchange, six observation points. Direct IP probes skip DNS.
   const wifi = !downLinks.has("pc-ap") && !hasFault(faults, "AP_DOWN");
@@ -117,7 +142,7 @@ export function simulateDiagnostic(
   const outside = forwarded && !externalLinkDown;
   const dnsReached = outside && needsDns && !dnsLinkDown && (!config || config.dns === "1.1.1.1");
   const dnsReply = dnsReached && !hasFault(faults, "DNS_DOWN") && target === targetHostname;
-  const webReached = outside && !webLinkDown && (!targetIsIp || target === targetAddress) && tool !== "NSLOOKUP" && (!needsDns || dnsReply);
+  const webReached = outside && !webLinkDown && !gatewayTarget && tool !== "NSLOOKUP" && (!needsDns || dnsReply);
 
   if (hasFault(faults, "AP_DOWN")) {
     success = false;
@@ -163,7 +188,7 @@ export function simulateDiagnostic(
     success = false;
     output = [`query: ${target}`, "server: 1.1.1.1", "result: timed out"];
     inference = `Webサイト名をIPアドレスへ変換できていません。次にWebサーバのIPアドレス${targetAddress}を直接指定し、通信経路とDNSの問題を分けて調べます。`;
-  } else if (webLinkDown && tool !== "NSLOOKUP" && (!targetIsIp || target === targetAddress)) {
+  } else if (webLinkDown && tool !== "NSLOOKUP" && !gatewayTarget) {
     success = false;
     output = ["last reachable hop: internet", "destination: timed out"];
     inference = "Webサーバからの返事がありません。名前の問い合わせとIPアドレス宛ての結果を比べます。";
@@ -195,6 +220,7 @@ export function simulateDiagnostic(
   const observations: DiagnosticResult["observations"] = {
     CLIENT_PC: success ? (tool === "NSLOOKUP" ? `回答を受信（${targetAddress}）` : tool === "HTTPS" ? "200 OK を受信" : "応答を受信")
       : !wifi ? "Wi-Fi の接続を確認できず"
+      : needsDns && !dnsReply && tool !== "NSLOOKUP" ? (tool === "HTTPS" ? "IPアドレスを取得できず、接続要求は未送信" : "IPアドレスを取得できず、確認用の通信は未送信")
       : dnsReached && hasFault(faults, "DNS_DOWN") ? "名前の問い合わせが時間切れ"
       : webReached && tool === "HTTPS" ? (hasFault(faults, "WEB_DOWN") ? "接続を拒否された" : "証明書の名前が一致しない")
       : "目的の応答を確認できず",
@@ -203,11 +229,14 @@ export function simulateDiagnostic(
     ROUTER: !router ? "受信記録なし" : gatewayTarget ? "確認用の通信に返信"
       : wrongGateway ? "外部宛てのパケットは受信記録なし"
       : !forwarded ? "LAN側で受信。転送先の候補は0件"
-      : externalLinkDown ? "LAN側で受信。外部側の送信を確認できず" : "LAN側から外部側へ転送",
+      : externalLinkDown ? "LAN側で受信。外部側の送信を確認できず"
+      : tool === "HTTPS" && (!config || config.dns === "1.1.1.1")
+        ? `LAN側から外部側へ転送（${dnsReply ? "DNS宛てとWeb宛て" : "DNS宛てのみ"}）`
+        : "LAN側から外部側へ転送",
     DNS_SERVER: !needsDns ? "問い合わせなし" : !dnsReached ? "受信記録なし"
       : dnsReply ? `問い合わせを受信し、${targetAddress} を返信`
       : hasFault(faults, "DNS_DOWN") ? "問い合わせが到着。応答なし" : "この部屋に回答の記録なし",
-    WEB_SERVER: tool === "NSLOOKUP" || gatewayTarget || (targetIsIp && target !== targetAddress) ? "この通信の宛先外"
+    WEB_SERVER: tool === "NSLOOKUP" || gatewayTarget ? "この通信の宛先外"
       : !webReached ? "受信記録なし" : tool !== "HTTPS" ? "確認用の通信を受信し、返信"
       : hasFault(faults, "WEB_DOWN") ? "接続要求が到着。443番で受け付けず"
       : hasFault(faults, "CERT_ERROR") ? "証明書を送信。GET要求は受信記録なし" : "GET要求を受信し、200 OK を返信",

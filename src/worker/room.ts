@@ -64,6 +64,7 @@ interface StoredRoom {
     dns: string;
   };
   protocolIndex: number;
+  protocolRun?: number;
   diagnosisRound?: number;
   investigation?: number;
   diagnosisEvidence?: Record<string, DiagnosticEvidence>;
@@ -109,7 +110,7 @@ interface ExplanationRow {
   [key: string]: SqlStorageValue;
   participant_id: string;
   display_name: string;
-  phase: RoomPhase;
+  phase: string;
   text: string;
   submitted_at: string;
 }
@@ -502,7 +503,7 @@ export class RoomDurableObject extends DurableObject<Env> {
     const participants = this.loadParticipants().map(participantFromRow);
     const events = this.loadAllEvents();
     const reflections = this.loadReflections();
-    const explanations = this.loadExplanations(room);
+    const explanations = this.loadExplanations(room, true);
     const { latestEvents: _latestEvents, ...roomWithoutEvents } = this.publicRoom(room, participants, [], viewer);
     return { room: roomWithoutEvents, events, reflections, explanations, quizAnswers: this.loadQuizAnswers() };
   }
@@ -748,9 +749,11 @@ export class RoomDurableObject extends DurableObject<Env> {
       }
       case "RESET_PROTOCOL": {
         nextRoom.protocolIndex = 0;
+        nextRoom.protocolRun = (room.protocolRun ?? 1) + 1;
+        nextRoom.diagnostics = [];
         eventType = "CREATE_PACKET";
         summary = "教材ページが表示されるまでの17段階を、最初からやり直しました";
-        payload = { protocol: "ARP", reset: true };
+        payload = { protocol: "ARP", reset: true, protocolRun: nextRoom.protocolRun };
         break;
       }
       case "INJECT_FAULT": {
@@ -809,6 +812,22 @@ export class RoomDurableObject extends DurableObject<Env> {
         eventType = "SUBMIT_EXPLANATION";
         summary = `${viewer.displayName}さんが「${phaseDefinition(action.phase).label}」の説明を共有しました`;
         payload = { participantId: viewer.participantId, phase: action.phase };
+        // Scope the existing (participant_id, phase) key. A seat swap must
+        // not overwrite a different role, nor a replay the previous run.
+        let storageKey: string = action.phase;
+        if (action.phase === "ROLES") {
+          const role = action.role ?? viewer.role;
+          if (!role || (room.learningMode === "CLASSROOM" && viewer.role !== "OBSERVER" && role !== viewer.role)) {
+            throw new Error("CONFLICT: 担当が変わりました。今の担当を確認してください。");
+          }
+          storageKey = `ROLES:${role}`;
+          payload.role = role;
+          summary = `${viewer.displayName}さんが「${roleDefinition(role).shortLabel}」の説明を共有しました`;
+        }
+        if (action.phase === "PROTOCOL") {
+          payload.protocolRun = room.protocolRun ?? 1;
+          if (payload.protocolRun > 1) storageKey = `PROTOCOL:${payload.protocolRun}`;
+        }
         if (action.phase === "DIAGNOSIS") {
           const probe = room.diagnostics.find(d => d.id === action.diagnosticId);
           if (!probe) throw new Error("CONFLICT: 根拠にする通信を現在の記録から選び直してください。");
@@ -824,7 +843,7 @@ export class RoomDurableObject extends DurableObject<Env> {
              ON CONFLICT(participant_id, phase)
              DO UPDATE SET text = excluded.text, submitted_at = excluded.submitted_at`,
             viewer.participantId!,
-            action.phase,
+            storageKey,
             text,
             submittedAt,
           );
@@ -1073,23 +1092,37 @@ export class RoomDurableObject extends DurableObject<Env> {
       }));
   }
 
-  private loadExplanations(room: StoredRoom): SharedExplanation[] {
-    return this.ctx.storage.sql
+  private loadExplanations(room: StoredRoom, includePastRuns = false): SharedExplanation[] {
+    const runKey = (room.protocolRun ?? 1) > 1 ? `PROTOCOL:${room.protocolRun}` : "PROTOCOL";
+    const rows = this.ctx.storage.sql
       .exec<ExplanationRow>(
         `SELECT e.participant_id, p.display_name, e.phase, e.text, e.submitted_at
          FROM explanations e JOIN participants p ON p.id = e.participant_id
-         ORDER BY e.submitted_at ASC`,
+         WHERE ? OR e.phase NOT LIKE 'PROTOCOL%' OR e.phase = ?
+         ORDER BY e.submitted_at ASC, e.rowid ASC`,
+        Number(includePastRuns), runKey,
       )
-      .toArray()
-      .filter(row => row.phase !== "DIAGNOSIS" || hasReport(room, row.participant_id))
-      .map((row) => ({
+      .toArray();
+    const reports: SharedExplanation[] = [];
+    for (const row of rows) {
+      const [phase, scope] = row.phase.split(":") as [RoomPhase, string?];
+      if (phase === "DIAGNOSIS" && !hasReport(room, row.participant_id)) continue;
+      // Legacy notes stored the device label in the text, before swaps
+      // were supported. Never infer their authoring role from today's seat.
+      const role = phase === "ROLES" ? ROLE_DEFINITIONS.find(r =>
+        scope ? r.id === scope : row.text.startsWith(`【${r.label}】`))?.id : undefined;
+      if (role && !scope && rows.some(r => r.participant_id === row.participant_id && r.phase === `ROLES:${role}`)) continue;
+      reports.push({
         participantId: row.participant_id,
         displayName: row.display_name,
-        phase: row.phase,
-        evidence: row.phase === "DIAGNOSIS" ? room.diagnosisEvidence?.[row.participant_id] : undefined,
+        phase, role,
+        protocolRun: phase === "PROTOCOL" ? Number(scope ?? 1) : undefined,
+        evidence: phase === "DIAGNOSIS" ? room.diagnosisEvidence?.[row.participant_id] : undefined,
         text: row.text,
         submittedAt: row.submitted_at,
-      }));
+      });
+    }
+    return reports;
   }
 
   private publicRoom(
@@ -1113,13 +1146,14 @@ export class RoomDurableObject extends DurableObject<Env> {
       teacherMessage: room.teacherMessage,
       learningTarget: structuredClone(room.learningTarget),
       participants,
-      devices: devicesForTarget(room.learningTarget),
+      devices: devicesForTarget(room.learningTarget, room.interfaceConfig.address),
       links: structuredClone(room.links),
       interfaceConfig: !includeFaultDetails && room.phase === "DIAGNOSIS" && room.activeFaults.some(f => f.type === "BAD_GATEWAY")
         ? { ...room.interfaceConfig, gateway: "192.168.10.254" } : structuredClone(room.interfaceConfig),
       configured: room.configured,
       diagnosisRound: room.diagnosisRound,
       protocolIndex: room.protocolIndex,
+      protocolRun: room.protocolRun ?? 1,
       activeFaults: includeFaultDetails ? structuredClone(room.activeFaults) : [],
       observedSymptoms: !includeFaultDetails && room.activeFaults.length &&
         (room.phase === "DIAGNOSIS" || room.phase === "REFLECTION") && !hasReport(room, viewer.participantId!)
