@@ -188,6 +188,7 @@ async function lesson() {
     await share(pc);
     await ap.locator(".diagnosis-record option").first().waitFor({ state: "attached" });
     assert.equal(await ap.locator(".shared-explanation-list article").count(), 0);
+    await ap.locator(".diagnosis-record select").selectOption({ index: 1 });
     await share(ap, "有線側に転送した後で名前への応答がなかった。");
     await pc.locator(".shared-explanation-list article").nth(1).waitFor();
     await shot(h, "projector", ".diagnosis-record");
@@ -219,7 +220,11 @@ async function lesson() {
       release();
     }
     await pc.locator(".terminal-entry pre").filter({hasText: "name: example.com"}).waitFor();
-    console.log("PASS own result after 12 peer probes");
+    await pc.locator(".diagnosis-record").getByText(/直近12回の記録から外れ/).waitFor({timeout:10000});
+    assert.equal(await pc.locator(".share-explanation-button").count(), 0);
+    await command(pc, "nslookup example.com");
+    await pc.locator(".diagnosis-report .evidence-label").filter({hasText:/第14回.*NSLOOKUP/}).waitFor();
+    console.log("PASS own result after 12 peer probes and retry with the correct evidence");
     await share(pc, "修復後は名前への問い合わせにも応答があった。");
     await phase(6);
     const draft = pc.locator(".reflection-item textarea").last();
@@ -260,7 +265,7 @@ async function lesson() {
     for (const [i, p] of team.entries()) {
       const fact = p.locator(".own-device dd");
       await fact.waitFor();
-      assert.match(await fact.innerText(), [/目的の応答/, /有線側に転送/, /ルータ側の送信/, /受信なし/, /受信なし/, /受信なし/][i]);
+      assert.match(await fact.innerText(), [/目的の応答/, /有線側に転送/, /ルータ側の送信/, /受信記録なし/, /受信記録なし/, /宛先外/][i]);
       assert.equal(await p.locator(".record-content dd > span").count(), 5);
       assert.equal(await p.locator(".shared-explanation-list article").count(), 0);
     }

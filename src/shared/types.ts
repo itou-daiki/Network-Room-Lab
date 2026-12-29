@@ -137,6 +137,7 @@ export interface DiagnosticResult {
   output: string[];
   inference: string;
   observations?: Partial<Record<RoleId, string>>;
+  investigation?: number;
   attempt?: number;
   createdAt: string;
   actorId: string;
@@ -170,7 +171,10 @@ export interface ReflectionResponse {
   submittedAt: string;
 }
 
+export type DiagnosticEvidence = Pick<DiagnosticResult, "id" | "investigation" | "attempt" | "tool" | "target">;
+
 export interface SharedExplanation {
+  evidence?: DiagnosticEvidence;
   participantId: string;
   displayName: string;
   phase: RoomPhase;
@@ -283,7 +287,7 @@ export type ClientAction =
   | { type: "INJECT_FAULT"; faultType: FaultType }
   | { type: "CLEAR_FAULT"; faultType?: FaultType }
   | { type: "RUN_DIAGNOSTIC"; tool: DiagnosticTool; target: string }
-  | { type: "SUBMIT_EXPLANATION"; phase: RoomPhase; text: string }
+  | { type: "SUBMIT_EXPLANATION"; phase: RoomPhase; text: string; diagnosticId?: string }
   | { type: "SUBMIT_REFLECTION"; promptId: string; text: string }
   | { type: "TEACHER_MESSAGE"; text: string }
   | { type: "START_QUIZ" }

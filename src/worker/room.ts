@@ -21,6 +21,7 @@ import type {
   ActionEnvelope,
   ActiveFault,
   ClientAction,
+  DiagnosticEvidence,
   DiagnosticResult,
   FaultType,
   JsonValue,
@@ -64,7 +65,9 @@ interface StoredRoom {
   };
   protocolIndex: number;
   diagnosisRound?: number;
-  reportedBy?: string[];
+  investigation?: number;
+  diagnosisEvidence?: Record<string, DiagnosticEvidence>;
+  reportedBy?: string[]; // Legacy rooms predate evidence references.
   configured?: boolean;
   activeFaults: ActiveFault[];
   diagnostics: DiagnosticResult[];
@@ -210,6 +213,10 @@ function learnerEvent(event: RoomEvent): RoomEvent {
   return { ...event, summary, payload: {} };
 }
 
+function hasReport(room: StoredRoom, id: string) {
+  return Boolean(room.diagnosisEvidence?.[id] || room.reportedBy?.includes(id));
+}
+
 // Keep each role's observations private until the learner shares an explanation.
 // A missing role can be read by the same classmates who can operate it.
 function diagnosticView(
@@ -219,8 +226,9 @@ function diagnosticView(
   participants: ParticipantPublic[],
 ): DiagnosticResult {
   if (viewer.kind === "teacher") return result;
-  const investigating = room.phase === "DIAGNOSIS" || room.activeFaults.length > 0;
-  const reported = room.phase === "REFLECTION" || (room.phase === "DIAGNOSIS" && room.reportedBy?.includes(viewer.participantId!));
+  const diagnosis = room.phase === "DIAGNOSIS" || room.phase === "REFLECTION";
+  const investigating = diagnosis || room.activeFaults.length > 0;
+  const reported = diagnosis && hasReport(room, viewer.participantId!);
   const observations = { ...result.observations };
   if (room.learningMode === "CLASSROOM" && !reported) {
     for (const role of ROLE_ORDER) {
@@ -494,7 +502,7 @@ export class RoomDurableObject extends DurableObject<Env> {
     const participants = this.loadParticipants().map(participantFromRow);
     const events = this.loadAllEvents();
     const reflections = this.loadReflections();
-    const explanations = this.loadExplanations();
+    const explanations = this.loadExplanations(room);
     const { latestEvents: _latestEvents, ...roomWithoutEvents } = this.publicRoom(room, participants, [], viewer);
     return { room: roomWithoutEvents, events, reflections, explanations, quizAnswers: this.loadQuizAnswers() };
   }
@@ -779,12 +787,18 @@ export class RoomDurableObject extends DurableObject<Env> {
           `diag_${crypto.randomUUID()}`,
           { links: nextRoom.links, interfaceConfig: nextRoom.interfaceConfig, learningTarget: nextRoom.learningTarget },
         );
+        if (room.phase === "DIAGNOSIS") {
+          // Count conditions that were actually tested, not each toggle while setting up a fault.
+          if (!room.diagnostics.length) nextRoom.investigation = (room.investigation ?? 0) + 1;
+          result.investigation = nextRoom.investigation ?? 1;
+        }
         result.attempt = (nextRoom.diagnostics.at(-1)?.attempt ?? 0) + 1;
         diagnostic = diagnosticView(result, nextRoom, viewer, this.loadParticipants().map(participantFromRow));
         nextRoom.diagnostics = [...nextRoom.diagnostics.slice(-11), result];
         eventType = "RUN_DIAGNOSTIC";
         summary = `${action.tool} を実行: ${result.success ? "成功" : "失敗"}`;
         payload = { tool: action.tool, target: action.target, success: result.success, diagnosticId: result.id, attempt: result.attempt };
+        if (result.investigation) payload.investigation = result.investigation;
         break;
       }
       case "SUBMIT_EXPLANATION": {
@@ -792,13 +806,17 @@ export class RoomDurableObject extends DurableObject<Env> {
         const text = action.text.trim().slice(0, 1000);
         if (text.length < 10) throw new Error("BAD_REQUEST: 説明は10文字以上で入力してください。");
         const submittedAt = nowIso();
-        if (action.phase === "DIAGNOSIS") {
-          if (!room.diagnostics.length) throw new Error("CONFLICT: 先に班でコマンドを実行し、機器の記録を確かめましょう。");
-          nextRoom.reportedBy = [...new Set([...(room.reportedBy ?? []), viewer.participantId])];
-        }
         eventType = "SUBMIT_EXPLANATION";
         summary = `${viewer.displayName}さんが「${phaseDefinition(action.phase).label}」の説明を共有しました`;
         payload = { participantId: viewer.participantId, phase: action.phase };
+        if (action.phase === "DIAGNOSIS") {
+          const probe = room.diagnostics.find(d => d.id === action.diagnosticId);
+          if (!probe) throw new Error("CONFLICT: 根拠にする通信を現在の記録から選び直してください。");
+          const { id, tool, target, attempt, investigation } = probe;
+          nextRoom.diagnosisEvidence ??= {};
+          nextRoom.diagnosisEvidence[viewer.participantId] = { id, tool, target, attempt, investigation };
+          payload.diagnosticId = id;
+        }
         extraWrite = () => {
           this.ctx.storage.sql.exec(
             `INSERT INTO explanations (participant_id, phase, text, submitted_at)
@@ -849,7 +867,8 @@ export class RoomDurableObject extends DurableObject<Env> {
     if (networkChanged || (!reviewing && nextRoom.phase !== room.phase)) nextRoom.diagnostics = [];
     if (networkChanged || (nextRoom.phase === "DIAGNOSIS" && room.phase !== "DIAGNOSIS")) {
       nextRoom.diagnosisRound = nextRoom.version;
-      nextRoom.reportedBy = [];
+      nextRoom.diagnosisEvidence = {};
+      delete nextRoom.reportedBy;
     }
     const event = this.commitEvent(nextRoom, eventType, actor, summary, payload, extraWrite);
     return { event, roomVersion: nextRoom.version, diagnostic };
@@ -882,6 +901,8 @@ export class RoomDurableObject extends DurableObject<Env> {
 
     const role = viewer.role;
     if (!role) throw new Error("FORBIDDEN: 役割が設定されていません。");
+    // A learner who missed the deadline can still compare the preserved records.
+    if (room.phase === "REFLECTION" && action.type === "SUBMIT_EXPLANATION" && action.phase === "DIAGNOSIS") return;
     if (room.learningMode === "SOLO") {
       switch (action.type) {
         case "CHANGE_PHASE":
@@ -1052,7 +1073,7 @@ export class RoomDurableObject extends DurableObject<Env> {
       }));
   }
 
-  private loadExplanations(): SharedExplanation[] {
+  private loadExplanations(room: StoredRoom): SharedExplanation[] {
     return this.ctx.storage.sql
       .exec<ExplanationRow>(
         `SELECT e.participant_id, p.display_name, e.phase, e.text, e.submitted_at
@@ -1060,10 +1081,12 @@ export class RoomDurableObject extends DurableObject<Env> {
          ORDER BY e.submitted_at ASC`,
       )
       .toArray()
+      .filter(row => row.phase !== "DIAGNOSIS" || hasReport(room, row.participant_id))
       .map((row) => ({
         participantId: row.participant_id,
         displayName: row.display_name,
         phase: row.phase,
+        evidence: row.phase === "DIAGNOSIS" ? room.diagnosisEvidence?.[row.participant_id] : undefined,
         text: row.text,
         submittedAt: row.submitted_at,
       }));
@@ -1098,7 +1121,9 @@ export class RoomDurableObject extends DurableObject<Env> {
       diagnosisRound: room.diagnosisRound,
       protocolIndex: room.protocolIndex,
       activeFaults: includeFaultDetails ? structuredClone(room.activeFaults) : [],
-      observedSymptoms: room.activeFaults.map((fault) => fault.symptom),
+      observedSymptoms: !includeFaultDetails && room.activeFaults.length &&
+        (room.phase === "DIAGNOSIS" || room.phase === "REFLECTION") && !hasReport(room, viewer.participantId!)
+        ? ["ページが開きません。"] : room.activeFaults.map(fault => fault.symptom),
       diagnostics: room.diagnostics.map(result => diagnosticView(result, room, viewer, participants)),
       latestEvents: includeFaultDetails ? latestEvents : latestEvents.map(learnerEvent),
       quiz: structuredClone(room.quiz),
@@ -1124,12 +1149,10 @@ export class RoomDurableObject extends DurableObject<Env> {
         const selected = answers.filter((a) => a.questionId === q.id);
         return { questionId: q.id, answered: selected.length, correct: selected.filter((a) => a.correct).length, choiceCounts: q.choices.map((_, i) => selected.filter((a) => a.choiceIndex === i).length) };
       }) : undefined,
-      explanations: this.loadExplanations().filter(item => {
+      explanations: this.loadExplanations(room).filter(item => {
         if (item.phase !== "DIAGNOSIS") return true;
         if (room.phase !== "DIAGNOSIS" && room.phase !== "REFLECTION") return viewer.kind === "teacher";
-        if (room.reportedBy && !room.reportedBy.includes(item.participantId)) return false;
-        return viewer.kind === "teacher" || item.participantId === viewer.participantId
-          || room.reportedBy?.includes(viewer.participantId!);
+        return viewer.kind === "teacher" || hasReport(room, viewer.participantId!);
       }),
       reflections:
         viewer.kind === "teacher"

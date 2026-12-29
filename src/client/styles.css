@@ -857,3 +857,19 @@ progress, progress::-webkit-progress-bar { @apply bg-slate-200; }
   .actor-line em { flex-basis: 100%; padding-left: 14px; }
   .actor-line b { text-wrap: balance; }
 }
+
+.diagnosis-report { overflow-wrap: anywhere; min-width: 0; scroll-margin-top: 190px; }
+.diagnosis-report .shared-explanation-list { max-height: min(60vh, 30rem); }
+.evidence-jump { display: inline-block; padding: 10px 0; font-weight: 700; color: var(--deep); text-decoration: underline; text-underline-offset: 3px; }
+.reflection-form .evidence-jump { margin-inline: 16px; }
+@media (max-width: 860px) {
+  .diagnosis-report { scroll-margin-top: 86px; }
+}
+.diagnosis-report :is(label, textarea, .shared-explanation-list article > p, .shared-explanation-list header b, .share-explanation-button) {
+  font-size: .95rem;
+  line-height: 1.65;
+}
+.diagnosis-report .evidence-label { display: block; color: var(--deep); font-weight: 700; font-size: .92rem; }
+.diagnosis-report a { display: block; padding: 8px 0; color: var(--deep); text-decoration: underline; text-underline-offset: 3px; }
+.diagnosis-record .diagnosis-report { margin: 0 12px 12px; }
+.record-content .record-caution { padding-left: .8rem; border-left: 3px solid var(--deep); }

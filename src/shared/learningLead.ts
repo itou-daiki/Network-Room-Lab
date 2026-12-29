@@ -76,7 +76,7 @@ export function learningLead(
         : { title: `班で担当します。全17段階の${step.index + 1}で、操作を1つ選びます`, detail: `${roleDefinition(step.actorRole).label}は${actorAssigned ? "担当者が再接続するまで" : "未割当のため"}、班のみんなで「${step.title}」を行う操作を考えます。`, after: "班の誰かが目的に合う操作を選ぶと、全員の画面が次へ進みます。", targetId: "mission-panel", targetLabel: "選択肢へ", state: "action" };
     }
     if (phase === "DIAGNOSIS") {
-      if (hasMyExplanation(snapshot)) return { title: "班の説明と自分の説明を比べます", detail: "同じ回で違う点に着目した人の記録を読み、必要なら自分の説明を直します。", after: "先生のまとめを待ちます。", targetId: "practice-lab", targetLabel: "説明へ", state: "complete" };
+      if (hasMyExplanation(snapshot)) return { title: "班の説明と自分の説明を比べます", detail: "同じ回で違う点に着目した人の記録を読み、必要なら自分の説明を直します。", after: "先生のまとめを待ちます。", targetId: "diagnosis-report", targetLabel: "説明へ", state: "complete" };
       if (snapshot.room.diagnostics.length) return { title: "班で同じ回の通信記録を比べます", detail: "自分の機器で受け取ったものを伝え、次の機器にも届いたかを聞きます。", after: "記録から考えた原因を説明して共有します。", targetId: "diagnosis-record", targetLabel: "記録へ", state: "action" };
       return { title: "原因を予想し、確認方法を分担します", detail: "出口へのping、名前の問い合わせ、IPアドレスへのping、ページ取得のどれを試しますか。", after: "同じ回の記録を照合します。", targetId: "mission-panel", targetLabel: "原因の予想へ", state: "action" };
     }

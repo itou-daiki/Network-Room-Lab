@@ -30,7 +30,8 @@ import { downloadRoomExport } from "../api";
 import type { AppSession } from "../session";
 import { useRoom } from "../useRoom";
 import { ContextTerms, GlossaryPanel } from "./Glossary";
-import { DiagnosisRecord } from "./DiagnosisRecord";
+import { DiagnosisReport } from "./DiagnosisReport";
+import { DiagnosisRecord, useDiagnosisSelection } from "./DiagnosisRecord";
 import { LearningRouteMap } from "./LearningRouteMap";
 import { PracticeLab } from "./PracticeLab";
 import { RolePracticeLab } from "./RolePracticeLab";
@@ -479,6 +480,9 @@ function ReflectionMission({ snapshot, busy, act }: SharedPanelProps) {
   return (
     <div className="reflection-form">
       <div className="inline-learning-lead" role="status"><span>次にやること</span><div><b>{nextPrompt ? nextDraftReady ? `振り返り ${nextPromptIndex + 1} の「保存」を押します` : `振り返り ${nextPromptIndex + 1} を10文字以上で書きます` : "3つの振り返りを保存できました"}</b><p>{nextPrompt ? nextDraftReady ? "必要なら文を読み直し、保存すると次の問いへ進みます。" : "正解は1つではありません。体験中に確認した情報や選んだ操作を1つ入れます。" : "これで学習完了です。必要なら前の学習段階へ戻って復習できます。"}</p></div></div>
+      {snapshot.room.diagnostics.length > 0 && (
+        <a className="evidence-jump" href="#diagnosis-record">通信記録に戻って説明を確認・提出する ↓</a>
+      )}
       <ContextTerms ids={PHASE_TERM_IDS.REFLECTION ?? []} title="説明に使える用語" target={snapshot.room.learningTarget} />
       {reflectionPrompts.map((prompt, index) => (
         <div className="reflection-item" key={prompt.id}>
@@ -662,6 +666,7 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
   const [copyError, setCopyError] = useState(false);
   const [practiceCompleted, setPracticeCompleted] = useState<Set<PracticeMilestone>>(() => new Set());
   const [rolePracticeCompleted, setRolePracticeCompleted] = useState<Set<CoreRoleId>>(() => new Set());
+  const selection = useDiagnosisSelection(snapshot);
   const exercise = snapshot?.room.phase === "DIAGNOSIS" ? `DIAGNOSIS:${snapshot.room.diagnosisRound}` : snapshot?.room.phase;
   const practiceStorageKey = snapshot?.viewer.participantId ? `network-room-lab:practice:${snapshot.room.code}:${snapshot.viewer.participantId}:${exercise}` : undefined;
   const rolePracticeStorageKey = snapshot?.viewer.participantId ? `network-room-lab:role-practice:${snapshot.room.code}:${snapshot.viewer.participantId}` : undefined;
@@ -710,6 +715,15 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
   const focusedSoloPhase = isSolo && snapshot.room.phase !== "ROLES";
   const investigating = snapshot.room.phase === "DIAGNOSIS";
   const reviewing = snapshot.room.phase === "REFLECTION" && snapshot.room.diagnostics.length > 0;
+  const report = (investigating || reviewing) && (
+    <DiagnosisReport key={selection.current?.id ?? selection.scope} snapshot={snapshot}
+      busy={busy} act={submit} selection={selection} />
+  );
+  const record = (investigating || reviewing) && (
+    <DiagnosisRecord snapshot={snapshot} selection={selection}>
+      {reviewing && report}
+    </DiagnosisRecord>
+  );
   const showPractice = Boolean(PHASE_PRACTICE_REQUIREMENTS[snapshot.room.phase]);
   const nextAction = learningLead(snapshot, practiceCompleted, rolePracticeCompleted);
   const activeProtocolStep = protocolStepsForTarget(snapshot.room.learningTarget)[snapshot.room.protocolIndex];
@@ -778,9 +792,9 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
         ) : focusedSoloPhase ? (
           <>
             <MissionPanel snapshot={snapshot} busy={busy} act={act} />
-            {(investigating || reviewing) && <DiagnosisRecord key={`record-${exercise}`} snapshot={snapshot} />}
+            {record}
             {snapshot.room.phase === "TOPOLOGY" && <TopologyPanel snapshot={snapshot} busy={busy} act={act} />}
-            {showPractice && <PracticeLab key={exercise} snapshot={snapshot} busy={busy} act={performAction} completed={practiceCompleted} onComplete={completePractice} />}
+            {showPractice && <PracticeLab report={report} onDiagnostic={selection.onResult} key={exercise} snapshot={snapshot} busy={busy} act={performAction} completed={practiceCompleted} onComplete={completePractice} />}
             <details className="learning-support-drawer">
               <summary><span>＋</span><div><b>いまの操作を別の資料でも確認する</b><small>通信の全体図、データの中身、これまでの操作、用語説明を見直せます</small></div></summary>
               <div className="room-support-grid">
@@ -798,9 +812,9 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
               <PacketInspector snapshot={snapshot} />
             </section>}
             <MissionPanel snapshot={snapshot} busy={busy} act={act} />
-            {(investigating || reviewing) && <DiagnosisRecord key={`record-${exercise}`} snapshot={snapshot} />}
+            {record}
             {snapshot.room.phase === "ROLES" && <RolePracticeLab snapshot={snapshot} completed={rolePracticeCompleted} onComplete={completeRolePractice} act={submit} busy={busy} />}
-            {showPractice && <PracticeLab key={exercise}
+            {showPractice && <PracticeLab report={report} onDiagnostic={selection.onResult} key={exercise}
               snapshot={snapshot}
               busy={busy}
               act={performAction}

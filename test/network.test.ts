@@ -33,12 +33,20 @@ describe("network learning model", () => {
     const page = run("HTTPS", "example.com");
     expect([run("PING", "192.168.10.1").success, lookup.success, ping.success, page.success]).toEqual([lan, dns, direct, web]);
     expect(ping.observations?.DNS_SERVER).toBe("問い合わせなし");
-    if (type === "CABLE_CUT") expect(page.observations?.ROUTER).toBe("受信なし");
+    if (type === "CABLE_CUT") expect(page.observations?.ROUTER).toBe("受信記録なし");
     if (type === "DNS_DOWN") {
       expect(page.observations?.DNS_SERVER).toContain("応答なし");
-      expect(page.observations?.WEB_SERVER).toBe("受信なし");
+      expect(page.observations?.WEB_SERVER).toBe("受信記録なし");
       expect(ping.observations?.WEB_SERVER).toContain("返信");
     }
+  });
+
+  it("distinguishes a missing record from a device outside the probe path", () => {
+    const run = (tool: "PING" | "NSLOOKUP", target: string) =>
+      simulateDiagnostic(tool, target, [], "p", "", "id", { learningTarget }).observations;
+    expect(run("PING", "192.168.10.1")?.WEB_SERVER).toBe("この通信の宛先外");
+    expect(run("NSLOOKUP", learningTarget.hostname)?.WEB_SERVER).toBe("この通信の宛先外");
+    expect(run("PING", learningTarget.primaryIpv4)?.WEB_SERVER).toContain("返信");
   });
 
   it("distinguishes local and remote IPv4 networks", () => {

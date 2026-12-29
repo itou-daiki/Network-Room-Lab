@@ -146,7 +146,7 @@ describe("Network Room API", () => {
     expect(seen.observations?.DNS_SERVER).toContain("応答");
     expect(seen.inference).toBe("");
     const write = (member: JoinRoomResponse) => action(code, member.participantToken, apState.room.version, {
-      type: "SUBMIT_EXPLANATION", phase: "DIAGNOSIS", text: "IP宛ての返事と名前宛ての時間切れを比べた。",
+      type: "SUBMIT_EXPLANATION", phase: "DIAGNOSIS", diagnosticId: result.id, text: "IP宛ての返事と名前宛ての時間切れを比べた。",
     });
     expect((await write(pc)).status).toBe(200);
     expect((await snapshot(code, ap.participantToken)).explanations).toHaveLength(0);
@@ -160,6 +160,68 @@ describe("Network Room API", () => {
     const retry = await run(pc, repaired.room.version, "NSLOOKUP", initial.room.learningTarget.hostname);
     expect((await retry.json<{ diagnostic: {success: boolean} }>()).diagnostic.success).toBe(true);
   });
+
+  it("keeps the selected probe with the report, including late reports during reflection", async () => {
+    const { code, teacherToken } = await createTestRoom();
+    const pc = await join(code, "調査係");
+    const ap = await join(code, "中継係");
+    const submit = (participantToken: string, version: number, diagnosticId?: string) =>
+      action(code, participantToken, version, {
+        type: "SUBMIT_EXPLANATION", phase: "DIAGNOSIS", diagnosticId, text: "転送先まで届いたか記録だけでは決められない。",
+      });
+    await action(code, teacherToken, 3, { type: "CHANGE_PHASE", phase: "DIAGNOSIS" });
+    const probe = (v: number) => action(code, pc.participantToken, v, { type: "RUN_DIAGNOSTIC", tool: "PING", target: "192.168.10.1" });
+    await probe(4);
+    const first = (await snapshot(code, ap.participantToken)).room.diagnostics[0]!;
+    await probe(5);
+    expect((await submit(pc.participantToken, 5, first.id)).status).toBe(200);
+    const evidence = { id: first.id, investigation: 1, attempt: 1, tool: "PING", target: "192.168.10.1" };
+    expect((await snapshot(code, teacherToken)).explanations[0]?.evidence).toEqual(evidence);
+    expect((await submit(ap.participantToken, 7)).status).toBe(409);
+    await action(code, teacherToken, 7, { type: "INJECT_FAULT", faultType: "BAD_GATEWAY" });
+    await probe(8);
+    const next = await snapshot(code, pc.participantToken);
+    expect(next.room.diagnostics[0]).toMatchObject({ investigation: 2, attempt: 1, inference: "" });
+    expect(next.explanations).toHaveLength(0);
+    expect((await submit(pc.participantToken, 9, first.id)).status).toBe(409);
+    const id = next.room.diagnostics[0]!.id;
+    expect((await submit(ap.participantToken, 9, id)).status).toBe(200);
+    await action(code, teacherToken, 10, { type: "CHANGE_PHASE", phase: "REFLECTION" });
+    const late = await snapshot(code, pc.participantToken);
+    expect(late.explanations).toEqual([]);
+    expect(late.room.diagnostics[0]!.inference).toBe("");
+    expect(late.room.diagnostics[0]!.observations?.ACCESS_POINT).toBeUndefined();
+    expect((await submit(pc.participantToken, 11, id)).status).toBe(200);
+    const after = await snapshot(code, pc.participantToken);
+    expect(after.explanations).toHaveLength(2);
+    expect(after.room.diagnostics[0]!.observations?.ACCESS_POINT).toContain("有線");
+    expect(after.room.diagnostics[0]!.inference).not.toBe("");
+    const exported = await SELF.fetch(`http://example.com/api/rooms/${code}/export`, {
+      headers: { Authorization: `Bearer ${teacherToken}` },
+    });
+    expect(await exported.text()).toContain(`"2","1","PING","${id}"`);
+  });
+
+  it("does not explain the cause in the unsubmitted caller's terminal or accept evicted evidence", async () => {
+    const { code, teacherToken } = await createTestRoom();
+    const { participantToken } = await join(code, "記録担当");
+    await action(code, teacherToken, 2, { type: "CHANGE_PHASE", phase: "DIAGNOSIS" });
+    await action(code, teacherToken, 3, { type: "INJECT_FAULT", faultType: "ROUTE_MISSING" });
+    const run = (version: number) => action(code, participantToken, version, {
+      type: "RUN_DIAGNOSTIC", tool: "TRACEROUTE", target: "93.184.216.34",
+    });
+    const first = (await (await run(4)).json<{ diagnostic: { id: string; output: string[] } }>()).diagnostic;
+    expect(first.output.join(" ")).not.toContain("no matching route");
+    expect(first.output.join(" ")).toContain("192.168.10.1");
+    for (let version = 5; version <= 16; version++) expect((await run(version)).status).toBe(200);
+    const stale = await action(code, participantToken, 17, {
+      type: "SUBMIT_EXPLANATION", phase: "DIAGNOSIS", diagnosticId: first.id, text: "同じ宛先をもう一度確認した。",
+    });
+    expect(stale.status).toBe(409);
+    const state = await snapshot(code, participantToken);
+    expect(state.explanations).toEqual([]);
+    expect(state.room.diagnostics.at(-1)?.inference).toBe("");
+  }, 90000);
 
   it("allows a connected classmate to cover a disconnected role until it reconnects, without skipping steps", async () => {
     const { code, teacherToken } = await createTestRoom();
@@ -498,7 +560,8 @@ describe("Network Room API", () => {
     };
     expect(await getHistory(participant.participantToken)).not.toContain("DNS_DOWN");
     expect(await getHistory(room.teacherToken)).toContain("DNS_DOWN");
-    expect(learnerState.room.observedSymptoms).toContain("WebサーバのIPアドレスを指定すると届きますが、Webサイト名では届きません。");
+    expect(learnerState.room.observedSymptoms).toEqual(["ページが開きません。"]);
+    expect(learnerState.room.observedSymptoms).not.toEqual((await snapshot(room.code, room.teacherToken)).room.observedSymptoms);
   });
 
   it("rejects invalid bearer tokens", async () => {

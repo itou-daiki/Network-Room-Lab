@@ -71,7 +71,11 @@ pnpm deploy:dry
 
 `pnpm check` はTypeScript、Cloudflareバインディング型、ドメインロジック、Worker／Durable Object統合テストを実行します。`pnpm deploy:dry` は本番用アセットのビルドとWranglerのドライランを行います。
 
-Playwright と Chromium を利用できる環境では、ビルド後に `node test/classroom.browser.cjs` で教員・参加者・ひとり学習の動作を確認できます。続けて `node test/lesson.browser.cjs` で役割分担、切断と再入室、17段階の通信、障害の調査と振り返りまで確認します。2人の班に4人が合流した後の再実験と6人の同時提出も含みます。どちらも `BROWSER=webkit` でWebKitに切り替えられます。ローカルの空きポートを使用し、DNS応答を固定してブラウザの外向き通信を遮断します。
+Playwright と Chromium を利用できる環境では、ビルド後に次の試験を1本ずつ実行します。`BROWSER=webkit` でWebKitに切り替えられます。ローカルの空きポートを使用し、DNS応答を固定してブラウザの外向き通信を遮断します。
+
+- `node test/classroom.browser.cjs` で教員・参加者・ひとり学習の基本操作を確認します。
+- `node test/lesson.browser.cjs` で役割分担、切断と再入室、17段階の通信、障害診断、振り返り、2人の班に4人が合流した後の再実験と同時提出を確認します。
+- `node test/evidence.browser.cjs` で障害を変更し、代行と復帰、下書きと通信記録の対応、振り返りでの遅れた提出と照合を確認します。
 
 ## デプロイ
 

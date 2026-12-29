@@ -141,11 +141,11 @@ export function simulateDiagnostic(
     inference = "ゲートウェイのIPへ直接pingし、その後ipconfigの出口設定と見比べます。";
   } else if (hasFault(faults, "ROUTE_MISSING") && !gatewayTarget) {
     success = false;
-    output = ["hop 1: 192.168.10.1", "router: no matching route"];
+    output = tool === "TRACEROUTE" ? ["1  192.168.10.1  1 ms", "2  * * *"] : ["from 192.168.10.1: destination unreachable"];
     inference = "ルータまでは届いています。宛先ネットワークに一致する経路がありません。";
   } else if (externalLinkDown && !gatewayTarget) {
     success = false;
-    output = ["hop 1: 192.168.10.1 reachable", "hop 2: uplink is down"];
+    output = tool === "TRACEROUTE" ? ["1  192.168.10.1  1 ms", "2  * * *"] : ["request timed out", "reply: none"];
     inference = "出口のルータからは返事があるため、PCからルータまでは使えます。次の外部側接続で返事が途切れているため、原因の範囲をルータより先へ絞れます。";
   } else if (config && config.dns !== "1.1.1.1" && needsDns) {
     success = false;
@@ -198,18 +198,19 @@ export function simulateDiagnostic(
       : dnsReached && hasFault(faults, "DNS_DOWN") ? "名前の問い合わせが時間切れ"
       : webReached && tool === "HTTPS" ? (hasFault(faults, "WEB_DOWN") ? "接続を拒否された" : "証明書の名前が一致しない")
       : "目的の応答を確認できず",
-    ACCESS_POINT: wifi ? (wired ? "無線で受信し、有線側に転送" : "無線で受信。有線側の送信を確認できず") : "受信なし",
-    L2_SWITCH: wired ? (router ? "AP側で受信し、ルータ側へ転送" : "AP側で受信。ルータ側の送信を確認できず") : "受信なし",
-    ROUTER: !router ? "受信なし" : gatewayTarget ? "確認用の通信に返信"
-      : wrongGateway ? "外部宛てのパケットは受信なし"
+    ACCESS_POINT: wifi ? (wired ? "無線で受信し、有線側に転送" : "無線で受信。有線側の送信を確認できず") : "受信記録なし",
+    L2_SWITCH: wired ? (router ? "AP側で受信し、ルータ側へ転送" : "AP側で受信。ルータ側の送信を確認できず") : "受信記録なし",
+    ROUTER: !router ? "受信記録なし" : gatewayTarget ? "確認用の通信に返信"
+      : wrongGateway ? "外部宛てのパケットは受信記録なし"
       : !forwarded ? "LAN側で受信。転送先の候補は0件"
       : externalLinkDown ? "LAN側で受信。外部側の送信を確認できず" : "LAN側から外部側へ転送",
-    DNS_SERVER: !needsDns ? "問い合わせなし" : !dnsReached ? "受信なし"
+    DNS_SERVER: !needsDns ? "問い合わせなし" : !dnsReached ? "受信記録なし"
       : dnsReply ? `問い合わせを受信し、${targetAddress} を返信`
       : hasFault(faults, "DNS_DOWN") ? "問い合わせが到着。応答なし" : "この部屋に回答の記録なし",
-    WEB_SERVER: !webReached ? "受信なし" : tool !== "HTTPS" ? "確認用の通信を受信し、返信"
+    WEB_SERVER: tool === "NSLOOKUP" || gatewayTarget || (targetIsIp && target !== targetAddress) ? "この通信の宛先外"
+      : !webReached ? "受信記録なし" : tool !== "HTTPS" ? "確認用の通信を受信し、返信"
       : hasFault(faults, "WEB_DOWN") ? "接続要求が到着。443番で受け付けず"
-      : hasFault(faults, "CERT_ERROR") ? "証明書を送信。GET要求は受信なし" : "GET要求を受信し、200 OK を返信",
+      : hasFault(faults, "CERT_ERROR") ? "証明書を送信。GET要求は受信記録なし" : "GET要求を受信し、200 OK を返信",
   };
   return { id, tool, target, success, output, inference, observations, createdAt: now, actorId };
 }

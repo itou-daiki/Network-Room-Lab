@@ -1,4 +1,4 @@
-import { KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   PHASE_PRACTICE_REQUIREMENTS,
@@ -9,9 +9,12 @@ import {
 } from "../../shared/practice";
 import { targetPageShortLabel } from "../../shared/learningTarget";
 import type { ClientAction, DiagnosticResult, RoomSnapshot } from "../../shared/types";
+import { evidenceLabel } from "./DiagnosisRecord";
 import { ContextTerms } from "./Glossary";
 
 interface PracticeLabProps {
+  report?: ReactNode;
+  onDiagnostic: (id: string) => void;
   snapshot: RoomSnapshot;
   busy: boolean;
   act: (action: ClientAction) => Promise<DiagnosticResult | undefined>;
@@ -22,6 +25,7 @@ interface PracticeLabProps {
 interface TerminalEntry {
   id: number;
   command?: string;
+  evidence?: string;
   lines: string[];
   success?: boolean;
   inference?: string;
@@ -29,7 +33,7 @@ interface TerminalEntry {
 
 const extraProbes: PracticeMilestone[] = ["PING_GATEWAY", "NSLOOKUP", "PING_WEB", "IPCONFIG"];
 
-export function PracticeLab({ snapshot, busy, act, completed, onComplete }: PracticeLabProps) {
+export function PracticeLab({ report, onDiagnostic, snapshot, busy, act, completed, onComplete }: PracticeLabProps) {
   const practiceTasks = practiceTasksForTarget(snapshot.room.learningTarget);
   const [input, setInput] = useState("");
   const [prediction, setPrediction] = useState("");
@@ -115,7 +119,8 @@ export function PracticeLab({ snapshot, busy, act, completed, onComplete }: Prac
     try {
       const result = await act({ type: "RUN_DIAGNOSTIC", tool: parsed.tool, target: parsed.target });
       if (!result) throw new Error("実行結果を取得できませんでした。");
-      appendOutput({ lines: result.output, success: result.success, inference: result.inference });
+      if (diagnosing) onDiagnostic(result.id);
+      appendOutput({ evidence: diagnosing ? evidenceLabel(result) : undefined, lines: result.output, success: result.success, inference: result.inference });
       const target = snapshot.room.learningTarget;
       const expected = parsed.tool === "HTTPS" || parsed.tool === "NSLOOKUP" ? target.hostname
         : parsed.milestone === "PING_GATEWAY" ? "192.168.10.1" : target.primaryIpv4;
@@ -190,6 +195,7 @@ export function PracticeLab({ snapshot, busy, act, completed, onComplete }: Prac
             {entries.map((entry) => (
               <div className={`terminal-entry ${entry.success === false ? "failure" : entry.success ? "success" : ""}`} key={entry.id}>
                 {entry.command && <code><b>$</b> {entry.command}</code>}
+                {entry.evidence && <b>{entry.evidence}</b>}
                 {entry.lines.length > 0 && <pre>{entry.lines.join("\n")}</pre>}
                 {entry.success !== undefined && <p>
                   <b>{entry.success === false ? "✕ 失敗" : "✓ 成功"}{entry.inference ? "　この結果から分かること" : "　機器ごとの通信記録を確認しましょう"}</b>
@@ -205,11 +211,11 @@ export function PracticeLab({ snapshot, busy, act, completed, onComplete }: Prac
           <label className="terminal-input-line"><span>$</span><input aria-label="コマンドを自分で入力" autoCapitalize="none" autoComplete="off" spellCheck={false} value={input} readOnly={Boolean(pending) || busy} aria-busy={Boolean(pending)} onChange={(event) => setInput(event.target.value)} onKeyDown={onInputKeyDown} placeholder="慣れてきたら、コマンドを自分で入力できます" /><button type="button" disabled={Boolean(pending) || busy || !input.trim()} onClick={() => void execute()}>実行</button></label>
         </div>
 
-        <aside className="practice-observation">
+        {diagnosing ? report : <aside className="practice-observation">
           <h3>結果を根拠に、分かったことを書く</h3>
           <label>実行前の予想と比べて分かったこと
             <textarea rows={5} maxLength={1000} value={observation} onChange={event => setDraft(event.target.value)}
-              placeholder={diagnosing ? "第○回、○○では…が届いた。△△では…。このことから…" : "例：ゲートウェイには届いたので、PCからルータまでは正常だと分かった。"} />
+              placeholder="例：ゲートウェイには届いたので、PCからルータまでは正常だと分かった。" />
           </label>
           <div className={observation.trim().length >= 10 ? "explanation-ready" : "explanation-waiting"}>
             <span>{observation.trim().length >= 10 ? "✓" : "…"}</span>
@@ -219,15 +225,13 @@ export function PracticeLab({ snapshot, busy, act, completed, onComplete }: Prac
             <button
               type="button"
               className="primary-button share-explanation-button"
-              disabled={busy || observation.trim().length < 10 || explanationSaved || (diagnosing && !snapshot.room.diagnostics.length)}
+              disabled={busy || observation.trim().length < 10 || explanationSaved}
               onClick={() => void act({ type: "SUBMIT_EXPLANATION", phase: snapshot.room.phase, text: observation }).catch(() => undefined)}
             >{solo ? (explanationSaved ? "✓ 説明を保存済み" : "この説明を保存") : explanationSaved ? "✓ 説明を保存・共有済み" : "この説明を保存して、同じ部屋のみんなと共有"}</button>
           )}
           <div className="shared-explanations" aria-label="みんなの説明">
             <div className="shared-explanations-heading"><h4>{solo ? "自分の説明" : "みんなの説明"}</h4><span>{phaseExplanations.length}件</span></div>
-            <p className="shared-explanations-guide">{solo ? "保存した説明は読み返して書き直せます。" : diagnosing && !myExplanation && snapshot.viewer.kind === "participant"
-              ? "記録を確かめて自分の説明を保存すると、ほかの担当の説明も読めます。"
-              : "どの結果に注目したかを比べてみましょう。"}</p>
+            <p className="shared-explanations-guide">{solo ? "保存した説明は読み返して書き直せます。" : "どの結果に注目したかを比べてみましょう。"}</p>
             {phaseExplanations.length === 0
               ? <p className="shared-explanations-empty">表示する説明はまだありません。</p>
               : <div className="shared-explanation-list">{phaseExplanations.map((item) => (
@@ -238,7 +242,7 @@ export function PracticeLab({ snapshot, busy, act, completed, onComplete }: Prac
               ))}</div>}
           </div>
           <ContextTerms ids={["ipconfig", "ping", "nslookup", "traceroute"]} title="この画面で使った確認コマンド" target={snapshot.room.learningTarget} />
-        </aside>
+        </aside>}
       </div>
     </section>
   );

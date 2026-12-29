@@ -33,6 +33,7 @@ const actionSchema = z.discriminatedUnion("type", [
   z
     .object({
       type: z.literal("SUBMIT_EXPLANATION"),
+      diagnosticId: z.string().min(1).max(80).optional(),
       phase: phaseSchema,
       text: z.string().trim().min(10).max(1000),
     })
