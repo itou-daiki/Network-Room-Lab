@@ -1,5 +1,5 @@
 // Run after building. Use the same local Worker runtime as the installed Wrangler.
-const { chromium } = require("playwright");
+const { chromium, webkit } = require("playwright");
 const assert = require("node:assert/strict");
 
 const { readFileSync } = require("node:fs");
@@ -35,14 +35,14 @@ function localWorker() {
 }
 
 async function check() {
-  const browser = await chromium.launch();
+  const browser = await (process.env.BROWSER === "webkit" ? webkit : chromium).launch();
   const worker = localWorker();
   const errors = [];
   try {
     await worker.ready;
     const open = async (width, colorScheme) => {
       const page = await browser.newPage({ viewport: { width, height: 860 }, colorScheme });
-      page.setDefaultTimeout(8000);
+      page.setDefaultTimeout(process.env.BROWSER === "webkit" ? 30000 : 8000);
       page.on("pageerror", (error) => errors.push(error.message));
       await page.route("**/*", (route) =>
         new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
@@ -111,6 +111,34 @@ async function check() {
     await learner.locator(".beginner-result-list").waitFor();
     await learner.locator(".beginner-result-list").scrollIntoViewIfNeeded();
     await capture(learner, "result");
+    await host.locator(".teacher-phase-buttons button").nth(2).click();
+    const terminal = learner.getByLabel("コマンドを自分で入力", { exact: true });
+    await terminal.waitFor();
+    await learner.locator(".practice-note-field textarea").fill("返事が来ると思う");
+    // The room keeps just 12 results. Every request must still finish after rollover.
+    for (let i = 0; i < 14; i++) {
+      await terminal.fill("ping 192.168.10.1");
+      await terminal.press("Enter");
+      await learner.locator(".terminal-entry pre").nth(i + 1).waitFor();
+      assert.match(await learner.locator(".terminal-entry pre").last().innerText(), /192\.168\.10\.1/);
+    }
+    await terminal.fill("clear");
+    await terminal.press("Enter");
+    await learner.locator(".terminal-entry").first().waitFor({ state: "detached" });
+    await terminal.press("ArrowUp");
+    await terminal.press("Enter");
+    await learner.locator(".terminal-entry pre").waitFor();
+    await learner.locator(".terminal-entry p b").filter({ hasText: "成功" }).waitFor();
+    await capture(learner, "terminal");
+    await learner.setViewportSize({ width: 1280, height: 860 });
+    await learner.emulateMedia({ colorScheme: "light" });
+    await terminal.fill("ping");
+    await terminal.press("Enter");
+    await learner.locator(".terminal-entry p b").filter({ hasText: "失敗" }).waitFor();
+    await learner.locator(".practice-terminal").scrollIntoViewIfNeeded();
+    await capture(learner, "terminal-desktop");
+    await learner.setViewportSize({ width: 390, height: 860 });
+    console.log("PASS diagnostic history rollover and keyboard retry");
     await learner.reload();
     await learner.locator(".connection-badge.online").waitFor();
     assert.equal(await learner.locator(".teacher-panel").count(), 0);

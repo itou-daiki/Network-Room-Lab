@@ -7,13 +7,13 @@ import {
   type PracticeMilestone,
 } from "../../shared/practice";
 import { targetPageShortLabel } from "../../shared/learningTarget";
-import type { ClientAction, RoomPhase, RoomSnapshot } from "../../shared/types";
+import type { ClientAction, DiagnosticResult, RoomPhase, RoomSnapshot } from "../../shared/types";
 import { ContextTerms } from "./Glossary";
 
 interface PracticeLabProps {
   snapshot: RoomSnapshot;
   busy: boolean;
-  act: (action: ClientAction) => Promise<void>;
+  act: (action: ClientAction) => Promise<DiagnosticResult | undefined>;
   completed: ReadonlySet<PracticeMilestone>;
   onComplete: (milestone: PracticeMilestone) => void;
 }
@@ -24,12 +24,6 @@ interface TerminalEntry {
   lines: string[];
   success?: boolean;
   inference?: string;
-}
-
-interface PendingDiagnostic {
-  command: string;
-  diagnosticCount: number;
-  milestone: PracticeMilestone;
 }
 
 const phaseTasks: Partial<Record<RoomPhase, PracticeMilestone[]>> = {
@@ -48,7 +42,7 @@ export function PracticeLab({ snapshot, busy, act, completed, onComplete }: Prac
   const [entries, setEntries] = useState<TerminalEntry[]>([
     { id: 0, lines: ["学習用のコマンド実行画面です。", "まず左側の課題ボタンを押してください。コマンドは自動で実行されます。"] },
   ]);
-  const [pending, setPending] = useState<PendingDiagnostic | null>(null);
+  const [pending, setPending] = useState<string | null>(null);
   const [commandHistory, setCommandHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(0);
   const nextEntryId = useRef(1);
@@ -65,7 +59,7 @@ export function PracticeLab({ snapshot, busy, act, completed, onComplete }: Prac
   const nextIncompleteTask = suggestedTasks.find((task) => !completed.has(task.id));
   const predictionReady = prediction.trim().length >= 5;
   const practiceAction = pending
-    ? { title: `「${pending.command}」の結果を待ちます`, detail: "終わると中央の学習用画面に、実行結果と「結果から分かること」が表示されます。" }
+    ? { title: `「${pending}」の結果を待ちます`, detail: "終わると中央の学習用画面に、実行結果と「結果から分かること」が表示されます。" }
     : snapshot.viewer.kind === "participant" && !predictionReady
       ? { title: "まず「実行前の予想」を5文字以上で書きます", detail: "実行前と後の考えを比べるためです。正解でなくてよく、「届くと思う」だけでも始められます。" }
       : nextIncompleteTask
@@ -80,19 +74,6 @@ export function PracticeLab({ snapshot, busy, act, completed, onComplete }: Prac
     if (!myExplanation) return;
     setObservations((current) => ({ ...current, [snapshot.room.phase]: myExplanation.text }));
   }, [myExplanation?.submittedAt, snapshot.room.phase]);
-
-  const latestDiagnosticId = snapshot.room.diagnostics.at(-1)?.id;
-  useEffect(() => {
-    if (!pending || snapshot.room.diagnostics.length <= pending.diagnosticCount) return;
-    const result = snapshot.room.diagnostics.at(-1);
-    if (!result) return;
-    setEntries((current) => [
-      ...current,
-      { id: nextEntryId.current++, lines: result.output, success: result.success, inference: result.inference },
-    ]);
-    onComplete(pending.milestone);
-    setPending(null);
-  }, [latestDiagnosticId, onComplete, pending, snapshot.room.diagnostics]);
 
   useEffect(() => {
     outputRef.current?.scrollTo({ top: outputRef.current.scrollHeight, behavior: "smooth" });
@@ -134,16 +115,20 @@ export function PracticeLab({ snapshot, busy, act, completed, onComplete }: Prac
       return;
     }
 
-    setPending({ command: parsed.raw, diagnosticCount: snapshot.room.diagnostics.length, milestone: parsed.milestone });
+    setPending(parsed.raw);
     try {
-      await act({ type: "RUN_DIAGNOSTIC", tool: parsed.tool, target: parsed.target });
+      const result = await act({ type: "RUN_DIAGNOSTIC", tool: parsed.tool, target: parsed.target });
+      if (!result) throw new Error("実行結果を取得できませんでした。");
+      appendOutput({ lines: result.output, success: result.success, inference: result.inference });
+      onComplete(parsed.milestone);
     } catch (error) {
-      setPending(null);
       appendOutput({
         lines: [error instanceof Error ? `❌ ${error.message}` : "❌ コマンドを実行できませんでした。"],
         success: false,
         inference: "現在の学習ステップと接続状態を確認して、もう一度試します。",
       });
+    } finally {
+      setPending(null);
     }
   };
 
@@ -199,17 +184,20 @@ export function PracticeLab({ snapshot, busy, act, completed, onComplete }: Prac
         </aside>
 
         <div className="practice-terminal">
-          <div className="terminal-titlebar"><span /><span /><span /><b>学習用の実行結果（DNS回答は部屋作成時の実問い合わせ結果）</b></div>
-          <div className="terminal-reading-guide"><b>英語の行は何ですか？</b><span>実際のPCで表示される結果に近い見本です。暗記や入力は不要です。実行後に表示される「この結果から分かること」の日本語を読めば進めます。</span></div>
+          <div className="terminal-titlebar"><b>学習用の実行結果</b><small>DNSの回答は部屋作成時のものです</small></div>
+          <div className="terminal-reading-guide"><span>英語の出力は見本です。実行したら、その下の日本語で結果を確かめましょう。</span></div>
           <div className="terminal-output" ref={outputRef} aria-live="polite">
             {entries.map((entry) => (
               <div className={`terminal-entry ${entry.success === false ? "failure" : entry.success ? "success" : ""}`} key={entry.id}>
                 {entry.command && <code><b>$</b> {entry.command}</code>}
                 {entry.lines.length > 0 && <pre>{entry.lines.join("\n")}</pre>}
-                {entry.inference && <p><b>この結果から分かること：</b>{entry.inference}</p>}
+                {entry.inference && <p>
+                  <b>{entry.success === false ? "✕ 失敗" : "✓ 成功"}　この結果から分かること</b>
+                  {entry.inference}
+                </p>}
               </div>
             ))}
-            {pending && <div className="terminal-pending"><i /> {pending.command} を実行しています…</div>}
+            {pending && <div className="terminal-pending"><i /> {pending} を実行しています…</div>}
           </div>
           <div className="quick-command-list" aria-label="コマンドを自分で入力するときの候補">
             {quickCommands.map((item) => <button type="button" key={item.command} disabled={Boolean(pending) || busy} onClick={() => setInput(item.command)} title={item.label}>{item.command}</button>)}

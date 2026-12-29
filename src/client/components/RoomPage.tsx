@@ -651,7 +651,7 @@ function TeacherPanel({ snapshot, busy, act, session }: SharedPanelProps & { ses
 }
 
 export function RoomPage({ session, onLeave }: RoomPageProps) {
-  const { snapshot, connectionStatus, error, busy, act, dismissError } = useRoom(session);
+  const { snapshot, connectionStatus, error, busy, act, performAction, dismissError } = useRoom(session);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
   const [practiceCompleted, setPracticeCompleted] = useState<Set<PracticeMilestone>>(() => new Set());
@@ -770,7 +770,7 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
           <>
             <MissionPanel snapshot={snapshot} busy={busy} act={act} />
             {snapshot.room.phase === "TOPOLOGY" && <TopologyPanel snapshot={snapshot} busy={busy} act={act} />}
-            {showPractice && <PracticeLab snapshot={snapshot} busy={busy} act={act} completed={practiceCompleted} onComplete={completePractice} />}
+            {showPractice && <PracticeLab snapshot={snapshot} busy={busy} act={performAction} completed={practiceCompleted} onComplete={completePractice} />}
             <details className="learning-support-drawer">
               <summary><span>＋</span><div><b>いまの操作を別の資料でも確認する</b><small>通信の全体図、データの中身、これまでの操作、用語説明を見直せます</small></div></summary>
               <div className="room-support-grid">
@@ -792,7 +792,7 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
             {showPractice && <PracticeLab
               snapshot={snapshot}
               busy={busy}
-              act={act}
+              act={performAction}
               completed={practiceCompleted}
               onComplete={completePractice}
             />}

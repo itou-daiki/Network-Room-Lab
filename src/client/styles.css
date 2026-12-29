@@ -329,21 +329,22 @@ progress, progress::-webkit-progress-bar { @apply bg-slate-200; }
 .practice-tasks > button > span { @apply pt-0.5 text-center text-sm font-black text-dodger-500; }
 .practice-tasks > button.done > span { @apply text-emerald-600; }
 .practice-tasks > button div { @apply flex min-w-0 flex-col gap-1; }
-.practice-tasks > button b { @apply text-xs text-slate-800; }.practice-tasks > button code { @apply overflow-hidden text-ellipsis whitespace-nowrap rounded bg-slate-900 px-2 py-1 text-[10px] text-cyan-300; }.practice-tasks > button small { @apply text-[11px] leading-relaxed text-slate-500; }
+.practice-tasks > button b { @apply text-xs text-slate-800; }.practice-tasks > button code { @apply whitespace-normal rounded bg-slate-950 px-2 py-1 text-xs text-cyan-300; overflow-wrap: anywhere; }.practice-tasks > button small { @apply text-[11px] leading-relaxed text-slate-500; }
 .practice-note-field, .practice-observation label { @apply mt-4 flex flex-col gap-2 text-xs font-bold text-slate-700; }
 .practice-terminal { @apply overflow-hidden rounded-md border border-slate-700 bg-slate-950; }
-.terminal-titlebar { @apply flex items-center gap-1.5 border-b border-slate-700 bg-slate-900 px-3 py-2.5; }
-.terminal-titlebar > span { @apply h-2.5 w-2.5 rounded-full bg-red-400; }.terminal-titlebar > span:nth-child(2) { @apply bg-amber-400; }.terminal-titlebar > span:nth-child(3) { @apply bg-emerald-400; }
-.terminal-titlebar b { @apply ml-2 text-[10px] font-medium text-slate-400; }
-.terminal-output { min-height: 300px; max-height: 430px; overflow: auto; padding: 14px; font: 500 11px/1.75 var(--mono); }
+.terminal-titlebar { @apply flex flex-wrap items-baseline justify-between gap-1.5 border-b border-slate-700 bg-slate-900 px-4 py-2.5; }
+.terminal-titlebar b { @apply text-base text-white; }
+.terminal-titlebar small { @apply text-xs text-slate-300; }
+.terminal-output { min-height: 300px; max-height: 430px; overflow: auto; overflow-wrap: anywhere; padding: 14px; font: 500 14px/1.65 var(--mono); }
 .terminal-entry { @apply mb-3 border-l-2 border-transparent pl-2 text-slate-300; }.terminal-entry.success { @apply border-emerald-500; }.terminal-entry.failure { @apply border-red-400; }
 .terminal-entry > code { @apply mb-1 block whitespace-pre-wrap text-cyan-300; }.terminal-entry > code b { @apply text-emerald-400; }
 .terminal-entry pre { @apply m-0 whitespace-pre-wrap text-slate-300; font: inherit; }.terminal-entry.failure pre { @apply text-red-300; }
-.terminal-entry p { @apply mt-2 rounded-md border border-dodger-900 bg-dodger-950/50 p-2.5 text-xs leading-relaxed text-dodger-100; font-family: var(--sans); }
-.terminal-entry p b { @apply text-cyan-300; }
+.terminal-entry p { @apply mt-2 rounded-md border border-dodger-900 bg-dodger-950/50 p-3 text-[15px] leading-relaxed text-dodger-100; font-family: var(--sans); }
+.terminal-entry p b { @apply mb-1 block text-emerald-300; }
+.terminal-entry.failure p b { @apply text-red-300; }
 .terminal-pending { @apply flex items-center gap-2 text-xs text-amber-300; }.terminal-pending i { @apply h-2 w-2 animate-pulse rounded-full bg-amber-300; }
 .quick-command-list { @apply flex gap-1.5 overflow-x-auto border-t border-slate-800 bg-slate-900 px-3 py-2; }
-.quick-command-list button { @apply shrink-0 rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[9px] text-slate-300; }.quick-command-list button:hover:not(:disabled) { @apply border-cyan-500 text-cyan-200; }
+.quick-command-list button { @apply shrink-0 rounded-md border border-slate-700 bg-slate-800 px-3 py-2 font-mono text-xs text-slate-300; }.quick-command-list button:hover:not(:disabled) { @apply border-cyan-500 text-cyan-200; }
 .terminal-input-line { @apply grid grid-cols-[auto_1fr_auto] items-center gap-2 border-t border-slate-700 bg-slate-900 px-3 py-3; }
 .terminal-input-line > span { @apply font-mono text-sm font-black text-emerald-400; }.terminal-input-line input { @apply min-w-0 rounded-md border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white shadow-none; }.terminal-input-line button { @apply rounded-md bg-dodger-500 px-3 py-2 text-xs font-bold text-white; }
 .practice-observation textarea, .practice-note-field textarea { @apply bg-[var(--surface)] text-xs leading-relaxed; }
@@ -507,8 +508,7 @@ progress, progress::-webkit-progress-bar { @apply bg-slate-200; }
 .practice-tasks > button code em { @apply font-sans text-[9px] font-black not-italic text-slate-400; }
 .practice-tasks > button small strong { @apply text-slate-700; }
 .terminal-reading-guide { @apply flex flex-col border-x border-slate-800 bg-slate-800 px-4 py-3 text-slate-200; }
-.terminal-reading-guide b { @apply text-xs font-black text-cyan-300; }
-.terminal-reading-guide span { @apply mt-1 text-[10px] leading-relaxed text-slate-300; }
+.terminal-reading-guide span { @apply text-[13px] leading-relaxed text-slate-300; }
 .learning-support-drawer { @apply overflow-hidden rounded-md border border-slate-200 bg-[var(--surface)]; }
 .learning-support-drawer > summary { @apply flex cursor-pointer list-none items-center gap-3 px-5 py-4; }
 .learning-support-drawer > summary::-webkit-details-marker { display:none; }
@@ -804,6 +804,9 @@ progress, progress::-webkit-progress-bar { @apply bg-slate-200; }
   }
   .role-console, .practice-terminal, .terminal-reading-guide, .beginner-observation-list code, .beginner-result-list article > small {
     --color-slate-200: #e2e8f0; --color-slate-300: #cbd5e1; --color-slate-700: #334155; --color-slate-800: #1e293b; --color-slate-900: #0f172a;
+  }
+  .practice-terminal {
+    --color-dodger-100: #dbe4ef; --color-dodger-900: #123f6c; --color-dodger-950: #0c2748;
   }
   .room-shell :is(.panel-kicker, .learning-coach-main small, .role-next-action small) { color: var(--deep); }
 }

@@ -4,6 +4,7 @@ import type {
   CreateRoomResponse,
   JoinRoomRequest,
   JoinRoomResponse,
+  RoomEvent,
   RoomSnapshot,
 } from "../shared/types";
 
@@ -51,7 +52,7 @@ export function getSnapshot(code: string, token: string): Promise<RoomSnapshot> 
 }
 
 export function applyAction(code: string, token: string, envelope: ActionEnvelope) {
-  return apiRequest<{ roomVersion: number }>(`/api/rooms/${code}/actions`, {
+  return apiRequest<{ roomVersion: number; event?: RoomEvent }>(`/api/rooms/${code}/actions`, {
     method: "POST",
     token,
     body: JSON.stringify(envelope),

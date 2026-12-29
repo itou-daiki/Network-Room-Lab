@@ -106,14 +106,20 @@ export function useRoom(session: AppSession) {
     };
   }, [refresh, session.code, session.token]);
 
-  const act = useCallback(
+  const performAction = useCallback(
     async (action: ClientAction) => {
       if (!snapshot) return;
       setBusy(true);
       setError(null);
       try {
-        await postAction(session.code, session.token, { roomVersion: snapshot.room.version, action });
-        await refresh();
+        const { event } = await postAction(session.code, session.token, { roomVersion: snapshot.room.version, action });
+        const next = await refresh();
+        if (action.type === "RUN_DIAGNOSTIC") {
+          // The rolling history is shared. Its size and last item cannot identify our request.
+          const result = next.room.diagnostics.find((item) => item.id === event?.payload.diagnosticId);
+          if (!result) throw new Error("履歴が更新され、実行結果を取得できませんでした。もう一度実行してください。");
+          return result;
+        }
       } catch (caught) {
         if (caught instanceof ApiError && caught.status === 409) await refresh().catch(() => undefined);
         setError(caught instanceof Error ? caught.message : "操作に失敗しました。");
@@ -125,5 +131,6 @@ export function useRoom(session: AppSession) {
     [refresh, session.code, session.token, snapshot],
   );
 
-  return { snapshot, connectionStatus, error, busy, refresh, act, dismissError: () => setError(null) };
+  const act = useCallback(async (action: ClientAction) => { await performAction(action); }, [performAction]);
+  return { snapshot, connectionStatus, error, busy, refresh, act, performAction, dismissError: () => setError(null) };
 }
