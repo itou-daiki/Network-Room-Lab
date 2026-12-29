@@ -136,6 +136,8 @@ export interface DiagnosticResult {
   success: boolean;
   output: string[];
   inference: string;
+  observations?: Partial<Record<RoleId, string>>;
+  attempt?: number;
   createdAt: string;
   actorId: string;
 }
@@ -194,6 +196,8 @@ export interface RoomPublicState {
   links: TopologyLink[];
   interfaceConfig: InterfaceConfig;
   protocolIndex: number;
+  diagnosisRound?: number;
+  configured?: boolean;
   activeFaults: ActiveFault[];
   observedSymptoms: string[];
   diagnostics: DiagnosticResult[];
@@ -249,6 +253,8 @@ export interface CreateRoomResponse {
 
 export interface JoinRoomRequest {
   displayName: string;
+  /** 入室応答が届くまで同じタブで保持する秘密の再試行キー */
+  joinKey?: string;
   /** 1以上の安全整数。知識確認では必須。それ以外で省略・0 は班なし */
   group?: GroupNumber;
 }

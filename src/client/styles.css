@@ -810,3 +810,50 @@ progress, progress::-webkit-progress-bar { @apply bg-slate-200; }
   }
   .room-shell :is(.panel-kicker, .learning-coach-main small, .role-next-action small) { color: var(--deep); }
 }
+
+.assignment-guide, .role-assignments small {
+  display: block;
+  color: var(--muted);
+  font-size: .85rem;
+  line-height: 1.6;
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.role-assignments label > span { overflow-wrap: anywhere; }
+.resume-seat { width: 100%; min-height: 44px; }
+.room-grid.investigating { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.room-grid.investigating .mission-panel, .room-grid.investigating .diagnosis-record { grid-row: auto; grid-column: auto; }
+.diagnosis-record { min-width: 0; scroll-margin-top: 190px; }
+.record-content { padding: 16px; font-size: .95rem; line-height: 1.65; overflow-wrap: anywhere; }
+.record-content label { display: block; font-weight: 700; }
+.record-content select { display: block; min-width: 0; font: inherit; padding: 10px; margin-top: 4px; }
+.record-content p { margin: 8px 0; }
+.record-content dl { border-top: 2px solid var(--deep); margin: 12px 0; }
+.record-content dl > div { display: grid; grid-template-columns: minmax(6rem, 27%) 1fr; border-bottom: 1px solid var(--line); }
+.record-content dt, .record-content dd { padding: 9px 10px; align-self: center; }
+.record-content dt { color: var(--deep); font-weight: 700; }
+.record-content small { display: block; color: var(--muted); font-size: .85rem; font-weight: 500; }
+.record-content .own-device { background: color-mix(in srgb, var(--cyan) 9%, var(--surface)); box-shadow: inset 4px 0 var(--cyan); }
+.record-content dd span { color: var(--muted); }
+.record-content summary { color: var(--deep); padding-block: 10px; font-weight: 700; cursor: pointer; }
+@media (max-width: 860px) {
+  .room-grid.investigating { grid-template-columns: minmax(0,1fr); }
+  .record-content { padding: 12px; }
+  .diagnosis-record { scroll-margin-top: 85px; }
+}
+.record-jump { display: inline-block; margin: 0 18px; padding-block: .65rem; color: var(--deep); text-decoration: underline; }
+.diagnosis-record .panel-heading > span { font-size: .85rem; color: var(--muted); }
+.record-target { margin-top: 6px; color: var(--muted); }
+.record-target code { font-family: var(--mono); }
+.mission-panel .diagnosis-hint { display: block; padding: .9rem; }
+.mission-panel .diagnosis-hint > span { display: block; width: auto; font-size: 1rem; line-height: 1.5; }
+.mission-panel .diagnosis-hint p { margin-top: 6px; font-size: .95rem; }
+.mission-panel .hypothesis-choices button { font-size: .93rem; }
+@media (max-width: 520px) {
+  .mission-panel .hypothesis-choices { grid-template-columns: minmax(0,1fr); }
+  .step-counter { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .step-counter span { font-size: .85rem; }
+  .actor-line { flex-wrap: wrap; }
+  .actor-line em { flex-basis: 100%; padding-left: 14px; }
+  .actor-line b { text-wrap: balance; }
+}

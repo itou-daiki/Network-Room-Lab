@@ -1,13 +1,14 @@
 import { KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import {
+  PHASE_PRACTICE_REQUIREMENTS,
   localPracticeOutput,
   parsePracticeCommand,
   practiceTasksForTarget,
   type PracticeMilestone,
 } from "../../shared/practice";
 import { targetPageShortLabel } from "../../shared/learningTarget";
-import type { ClientAction, DiagnosticResult, RoomPhase, RoomSnapshot } from "../../shared/types";
+import type { ClientAction, DiagnosticResult, RoomSnapshot } from "../../shared/types";
 import { ContextTerms } from "./Glossary";
 
 interface PracticeLabProps {
@@ -26,19 +27,14 @@ interface TerminalEntry {
   inference?: string;
 }
 
-const phaseTasks: Partial<Record<RoomPhase, PracticeMilestone[]>> = {
-  TOPOLOGY: ["PING_GATEWAY"],
-  ADDRESSING: ["IPCONFIG", "PING_GATEWAY"],
-  PROTOCOL: ["ARP", "NSLOOKUP", "PING_WEB"],
-  DIAGNOSIS: ["IPCONFIG", "PING_GATEWAY", "NSLOOKUP", "PING_WEB", "TRACEROUTE", "HTTPS"],
-  REFLECTION: ["TRACEROUTE", "HTTPS"],
-};
+const extraProbes: PracticeMilestone[] = ["PING_GATEWAY", "NSLOOKUP", "PING_WEB", "IPCONFIG"];
 
 export function PracticeLab({ snapshot, busy, act, completed, onComplete }: PracticeLabProps) {
   const practiceTasks = practiceTasksForTarget(snapshot.room.learningTarget);
   const [input, setInput] = useState("");
-  const [predictions, setPredictions] = useState<Partial<Record<RoomPhase, string>>>({});
-  const [observations, setObservations] = useState<Partial<Record<RoomPhase, string>>>({});
+  const [prediction, setPrediction] = useState("");
+  const [draft, setDraft] = useState<string>();
+  const diagnosing = snapshot.room.phase === "DIAGNOSIS";
   const [entries, setEntries] = useState<TerminalEntry[]>([
     { id: 0, lines: ["学習用のコマンド実行画面です。", "まず左側の課題ボタンを押してください。コマンドは自動で実行されます。"] },
   ]);
@@ -48,18 +44,23 @@ export function PracticeLab({ snapshot, busy, act, completed, onComplete }: Prac
   const nextEntryId = useRef(1);
   const outputRef = useRef<HTMLDivElement>(null);
 
-  const suggestedIds = phaseTasks[snapshot.room.phase] ?? practiceTasks.map((task) => task.id);
-  const suggestedTasks = practiceTasks.filter((task) => suggestedIds.includes(task.id));
-  const completedSuggested = suggestedTasks.filter((task) => completed.has(task.id)).length;
-  const prediction = predictions[snapshot.room.phase] ?? "";
-  const observation = observations[snapshot.room.phase] ?? "";
+  const solo = snapshot.room.learningMode === "SOLO";
+  const required = PHASE_PRACTICE_REQUIREMENTS[snapshot.room.phase] ?? [];
+  const suggestedIds = diagnosing ? [...required, ...extraProbes] : required;
+  const suggestedTasks = suggestedIds.map(id => practiceTasks.find(task => task.id === id)!);
+  const completedRequired = required.filter(id => completed.has(id)).length;
   const phaseExplanations = snapshot.explanations.filter((item) => item.phase === snapshot.room.phase);
   const myExplanation = phaseExplanations.find((item) => item.participantId === snapshot.viewer.participantId);
+  const observation = draft ?? myExplanation?.text ?? "";
   const explanationSaved = Boolean(myExplanation && myExplanation.text === observation.trim());
-  const nextIncompleteTask = suggestedTasks.find((task) => !completed.has(task.id));
-  const predictionReady = prediction.trim().length >= 5;
+  const nextIncompleteTask = suggestedTasks.find((task) => required.includes(task.id) && !completed.has(task.id));
+  const predictionReady = diagnosing || prediction.trim().length >= 5;
   const practiceAction = pending
-    ? { title: `「${pending}」の結果を待ちます`, detail: "終わると中央の学習用画面に、実行結果と「結果から分かること」が表示されます。" }
+    ? { title: `「${pending}」の結果を待ちます`, detail: "実行結果が表示されたら、どの機器から返事があったかを確認します。" }
+    : diagnosing
+      ? snapshot.room.diagnostics.length
+        ? { title: "機器ごとの通信記録を比べます", detail: "どの回で何が届いたかを根拠に、原因の予想を見直しましょう。" }
+        : { title: "予想を確かめるコマンドを選びます", detail: "名前で調べた結果と、IPアドレスで調べた結果はどう違うでしょう。" }
     : snapshot.viewer.kind === "participant" && !predictionReady
       ? { title: "まず「実行前の予想」を5文字以上で書きます", detail: "実行前と後の考えを比べるためです。正解でなくてよく、「届くと思う」だけでも始められます。" }
       : nextIncompleteTask
@@ -71,12 +72,7 @@ export function PracticeLab({ snapshot, busy, act, completed, onComplete }: Prac
             : { title: "この実践課題は完了です", detail: "上の学習コーチに表示された次の操作へ進みます。" };
 
   useEffect(() => {
-    if (!myExplanation) return;
-    setObservations((current) => ({ ...current, [snapshot.room.phase]: myExplanation.text }));
-  }, [myExplanation?.submittedAt, snapshot.room.phase]);
-
-  useEffect(() => {
-    outputRef.current?.scrollTo({ top: outputRef.current.scrollHeight, behavior: "smooth" });
+    outputRef.current?.scrollTo({ top: outputRef.current.scrollHeight, behavior: "instant" });
   }, [entries, pending]);
 
   const quickCommands = useMemo(
@@ -120,7 +116,10 @@ export function PracticeLab({ snapshot, busy, act, completed, onComplete }: Prac
       const result = await act({ type: "RUN_DIAGNOSTIC", tool: parsed.tool, target: parsed.target });
       if (!result) throw new Error("実行結果を取得できませんでした。");
       appendOutput({ lines: result.output, success: result.success, inference: result.inference });
-      onComplete(parsed.milestone);
+      const target = snapshot.room.learningTarget;
+      const expected = parsed.tool === "HTTPS" || parsed.tool === "NSLOOKUP" ? target.hostname
+        : parsed.milestone === "PING_GATEWAY" ? "192.168.10.1" : target.primaryIpv4;
+      if (parsed.target === expected) onComplete(parsed.milestone);
     } catch (error) {
       appendOutput({
         lines: [error instanceof Error ? `❌ ${error.message}` : "❌ コマンドを実行できませんでした。"],
@@ -133,9 +132,10 @@ export function PracticeLab({ snapshot, busy, act, completed, onComplete }: Prac
   };
 
   const onInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || pending || busy) return;
     if (event.key === "Enter") {
       event.preventDefault();
-      if (!pending && !busy) void execute();
+      if (input.trim()) void execute();
       return;
     }
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
@@ -152,11 +152,11 @@ export function PracticeLab({ snapshot, busy, act, completed, onComplete }: Prac
     <section className="panel practice-panel" id="practice-lab" aria-labelledby="practice-title">
       <div className="panel-heading practice-heading">
         <div><p className="panel-kicker">{targetPageShortLabel(snapshot.room.learningTarget)}が表示されるまでを、順番に確認</p><h2 id="practice-title">コマンド実験：通信のどこまで正常か確かめる</h2></div>
-        <span>{completedSuggested} / {suggestedTasks.length} このステップの課題</span>
+        <span>{diagnosing && !solo ? "班で分担して確認" : `${completedRequired} / ${required.length} このステップの課題`}</span>
       </div>
 
       <div className="practice-cycle" aria-label="体験学習の進め方">
-        <div><span>1</span><b>予想する</b><small>実行前の考えを書く</small></div>
+        <div><span>1</span><b>予想する</b><small>{diagnosing ? "調べたい原因を選ぶ" : "実行前の考えを書く"}</small></div>
         <i>→</i>
         <div><span>2</span><b>実行する</b><small>コマンドを試す</small></div>
         <i>→</i>
@@ -168,19 +168,19 @@ export function PracticeLab({ snapshot, busy, act, completed, onComplete }: Prac
       <div className="inline-learning-lead practice-inline-lead" role="status">
         <span>次にやること</span><div><b>{practiceAction.title}</b><p>{practiceAction.detail}</p></div>
       </div>
-
+      {diagnosing && <a className="record-jump" href="#diagnosis-record">機器ごとの通信記録へ ↑</a>}
       <div className="practice-layout">
         <aside className="practice-tasks" aria-label="実践課題">
-          <h3>目的を確認してから、課題ボタンを押します</h3>
+          <h3>{diagnosing ? solo ? "最初の2つを試します。残りは必要に応じて選びます。" : "予想を確かめる方法を選びます" : "目的を確認してから、課題ボタンを押します"}</h3>
           {suggestedTasks.map((task) => (
-            <button type="button" key={task.id} className={completed.has(task.id) ? "done" : task.id === nextIncompleteTask?.id && predictionReady ? "guide-target" : ""} disabled={Boolean(pending) || busy} onClick={() => void execute(task.command)}>
+            <button type="button" key={task.id} className={completed.has(task.id) ? "done" : (!diagnosing || solo) && task.id === nextIncompleteTask?.id && predictionReady ? "guide-target" : ""} disabled={Boolean(pending) || busy} onClick={() => void execute(task.command)}>
               <span>{completed.has(task.id) ? "✓" : "○"}</span><div><b>{task.label}</b><small><strong>目的：</strong>{task.purpose}</small><code><em>実行するコマンド</em>{task.command}</code><small><strong>結果で見るところ：</strong>{task.observation}</small></div>
             </button>
           ))}
-          <label className={`practice-note-field ${!predictionReady && snapshot.viewer.kind === "participant" ? "guide-field" : ""}`}>実行前の予想（正解でなくて大丈夫です）
-            <textarea rows={3} value={prediction} onChange={(event) => setPredictions((current) => ({ ...current, [snapshot.room.phase]: event.target.value }))} placeholder="例：出口のルータから返事が来ると思う。" />
+          {!diagnosing && <label className={`practice-note-field ${!predictionReady && snapshot.viewer.kind === "participant" ? "guide-field" : ""}`}>実行前の予想（正解でなくて大丈夫です）
+            <textarea rows={3} value={prediction} onChange={(event) => setPrediction(event.target.value)} placeholder="例：出口のルータから返事が来ると思う。" />
             {snapshot.viewer.kind === "participant" && <small>{prediction.trim().length}文字 / まず5文字を目安に予想します（正解でなくて大丈夫）</small>}
-          </label>
+          </label>}
         </aside>
 
         <div className="practice-terminal">
@@ -191,8 +191,8 @@ export function PracticeLab({ snapshot, busy, act, completed, onComplete }: Prac
               <div className={`terminal-entry ${entry.success === false ? "failure" : entry.success ? "success" : ""}`} key={entry.id}>
                 {entry.command && <code><b>$</b> {entry.command}</code>}
                 {entry.lines.length > 0 && <pre>{entry.lines.join("\n")}</pre>}
-                {entry.inference && <p>
-                  <b>{entry.success === false ? "✕ 失敗" : "✓ 成功"}　この結果から分かること</b>
+                {entry.success !== undefined && <p>
+                  <b>{entry.success === false ? "✕ 失敗" : "✓ 成功"}{entry.inference ? "　この結果から分かること" : "　機器ごとの通信記録を確認しましょう"}</b>
                   {entry.inference}
                 </p>}
               </div>
@@ -202,34 +202,34 @@ export function PracticeLab({ snapshot, busy, act, completed, onComplete }: Prac
           <div className="quick-command-list" aria-label="コマンドを自分で入力するときの候補">
             {quickCommands.map((item) => <button type="button" key={item.command} disabled={Boolean(pending) || busy} onClick={() => setInput(item.command)} title={item.label}>{item.command}</button>)}
           </div>
-          <label className="terminal-input-line"><span>$</span><input aria-label="コマンドを自分で入力" autoCapitalize="none" autoComplete="off" spellCheck={false} value={input} disabled={Boolean(pending) || busy} onChange={(event) => setInput(event.target.value)} onKeyDown={onInputKeyDown} placeholder="慣れてきたら、コマンドを自分で入力できます" /><button type="button" disabled={Boolean(pending) || busy || !input.trim()} onClick={() => void execute()}>実行</button></label>
+          <label className="terminal-input-line"><span>$</span><input aria-label="コマンドを自分で入力" autoCapitalize="none" autoComplete="off" spellCheck={false} value={input} readOnly={Boolean(pending) || busy} aria-busy={Boolean(pending)} onChange={(event) => setInput(event.target.value)} onKeyDown={onInputKeyDown} placeholder="慣れてきたら、コマンドを自分で入力できます" /><button type="button" disabled={Boolean(pending) || busy || !input.trim()} onClick={() => void execute()}>実行</button></label>
         </div>
 
         <aside className="practice-observation">
           <h3>結果を根拠に、分かったことを書く</h3>
           <label>実行前の予想と比べて分かったこと
-            <textarea rows={5} value={observation} onChange={(event) => {
-              const value = event.target.value;
-              setObservations((current) => ({ ...current, [snapshot.room.phase]: value }));
-            }} placeholder="例：ゲートウェイには届いたので、PCからルータまでは正常だと分かった。" />
+            <textarea rows={5} maxLength={1000} value={observation} onChange={event => setDraft(event.target.value)}
+              placeholder={diagnosing ? "第○回、○○では…が届いた。△△では…。このことから…" : "例：ゲートウェイには届いたので、PCからルータまでは正常だと分かった。"} />
           </label>
           <div className={observation.trim().length >= 10 ? "explanation-ready" : "explanation-waiting"}>
             <span>{observation.trim().length >= 10 ? "✓" : "…"}</span>
-            <p><b>{observation.trim().length >= 10 ? "結果を根拠に説明できました" : "結果を使って1文で説明します"}</b>「成功・失敗」だけでなく、「どの機器までは届いたか」を入れると原因を絞れます。</p>
+            <p><b>{observation.trim().length >= 10 ? "説明を保存できます" : "結果を使って1文で説明します"}</b>「成功・失敗」だけでなく、「どの機器までは届いたか」を入れると原因を絞れます。</p>
           </div>
           {snapshot.viewer.kind === "participant" && (
             <button
               type="button"
               className="primary-button share-explanation-button"
-              disabled={busy || observation.trim().length < 10 || explanationSaved}
-              onClick={() => void act({ type: "SUBMIT_EXPLANATION", phase: snapshot.room.phase, text: observation })}
-            >{explanationSaved ? "✓ 説明を保存・共有済み" : "この説明を保存して、同じ部屋のみんなと共有"}</button>
+              disabled={busy || observation.trim().length < 10 || explanationSaved || (diagnosing && !snapshot.room.diagnostics.length)}
+              onClick={() => void act({ type: "SUBMIT_EXPLANATION", phase: snapshot.room.phase, text: observation }).catch(() => undefined)}
+            >{solo ? (explanationSaved ? "✓ 説明を保存済み" : "この説明を保存") : explanationSaved ? "✓ 説明を保存・共有済み" : "この説明を保存して、同じ部屋のみんなと共有"}</button>
           )}
           <div className="shared-explanations" aria-label="みんなの説明">
-            <div className="shared-explanations-heading"><h4>みんなの説明</h4><span>{phaseExplanations.length}件</span></div>
-            <p className="shared-explanations-guide">正解を競う場所ではありません。ほかの人が、どの結果に注目したかを比べてみましょう。</p>
+            <div className="shared-explanations-heading"><h4>{solo ? "自分の説明" : "みんなの説明"}</h4><span>{phaseExplanations.length}件</span></div>
+            <p className="shared-explanations-guide">{solo ? "保存した説明は読み返して書き直せます。" : diagnosing && !myExplanation && snapshot.viewer.kind === "participant"
+              ? "記録を確かめて自分の説明を保存すると、ほかの担当の説明も読めます。"
+              : "どの結果に注目したかを比べてみましょう。"}</p>
             {phaseExplanations.length === 0
-              ? <p className="shared-explanations-empty">まだ説明はありません。最初の1件を共有してみましょう。</p>
+              ? <p className="shared-explanations-empty">表示する説明はまだありません。</p>
               : <div className="shared-explanation-list">{phaseExplanations.map((item) => (
                 <article key={`${item.participantId}-${item.phase}`} className={item.participantId === snapshot.viewer.participantId ? "mine" : ""}>
                   <header><b>{item.displayName}</b>{item.participantId === snapshot.viewer.participantId && <span>自分</span>}<time>{new Date(item.submittedAt).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}</time></header>

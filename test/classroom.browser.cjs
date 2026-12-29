@@ -2,51 +2,21 @@
 const { chromium, webkit } = require("playwright");
 const assert = require("node:assert/strict");
 
-const { readFileSync } = require("node:fs");
-const fromWrangler = require("node:module").createRequire(require.resolve("wrangler"));
-const { Miniflare, Response } = fromWrangler("miniflare");
-const { buildSync } = fromWrangler("esbuild");
-
-function localWorker() {
-  const bundle = buildSync({
-    entryPoints: ["src/worker/index.ts"], bundle: true, format: "esm",
-    external: ["cloudflare:workers", "node:*"], write: false,
-  });
-  return new Miniflare({
-    host: "127.0.0.1", port: 19041, compatibilityDate: "2026-07-21",
-    compatibilityFlags: ["nodejs_compat"], modules: true,
-    script: bundle.outputFiles[0].text,
-    durableObjects: { ROOMS: { className: "RoomDurableObject", useSQLite: true } },
-    outboundService(request) {
-      assert.equal(new URL(request.url).hostname, "cloudflare-dns.com");
-      return Response.json({ Status: 0, Answer: [{ type: 1, data: "93.184.216.34", TTL: 300 }] });
-    },
-    serviceBindings: {
-      ASSETS(request) {
-        const { pathname } = new URL(request.url);
-        const asset = pathname === "/" ? "/index.html" : pathname;
-        const types = { js: "text/javascript", css: "text/css", html: "text/html", png: "image/png" };
-        const type = types[asset.split(".").pop()];
-        if (!type || !/^\/(assets\/)?[a-zA-Z0-9_-]+\.\w+$/.test(asset)) return new Response(null, { status: 404 });
-        return new Response(readFileSync("dist" + asset), { headers: { "Content-Type": type } });
-      },
-    },
-  });
-}
+const { localWorker } = require("./local-worker.cjs");
 
 async function check() {
-  const browser = await (process.env.BROWSER === "webkit" ? webkit : chromium).launch();
+  const browser = await (process.env.BROWSER === "webkit" ? webkit : chromium).launch({timeout: 120000});
   const worker = localWorker();
   const errors = [];
   try {
-    await worker.ready;
+    const { origin } = await worker.ready;
     const open = async (width, colorScheme) => {
       const page = await browser.newPage({ viewport: { width, height: 860 }, colorScheme });
-      page.setDefaultTimeout(process.env.BROWSER === "webkit" ? 30000 : 8000);
+      page.setDefaultTimeout(90000);
       page.on("pageerror", (error) => errors.push(error.message));
       await page.route("**/*", (route) =>
-        new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
-      await page.goto("http://127.0.0.1:19041/");
+        new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+      await page.goto(origin);
       return page;
     };
     const capture = async (page, name) => {
@@ -120,6 +90,7 @@ async function check() {
       await terminal.fill("ping 192.168.10.1");
       await terminal.press("Enter");
       await learner.locator(".terminal-entry pre").nth(i + 1).waitFor();
+      assert.equal(await terminal.evaluate((el) => el === document.activeElement), true, "repeat with keyboard");
       assert.match(await learner.locator(".terminal-entry pre").last().innerText(), /192\.168\.10\.1/);
     }
     await terminal.fill("clear");
@@ -160,7 +131,7 @@ async function check() {
     await teacher.getByRole("tab", { name: "知識確認を作成" }).click();
     await teacher.locator(".entry-submit").click();
     const quizCode = await teacher.locator(".quiz-room-code strong").innerText();
-    await student.goto("http://127.0.0.1:19041/?room=" + quizCode);
+    await student.goto(origin + "/?room=" + quizCode);
     assert.equal(await student.locator(".code-input").inputValue(), quizCode);
     await student.getByLabel("あなたの表示名").fill("参加例");
     await student.locator(".quiz-group-presets label").first().click();

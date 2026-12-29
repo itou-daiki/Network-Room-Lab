@@ -1,3 +1,5 @@
+import { protocolReady } from "./network";
+import { canOperate } from "./classroom";
 import { practiceTasksForTarget, type PracticeMilestone } from "./practice";
 import { CORE_ROLE_IDS, type CoreRoleId } from "./rolePractice";
 import { targetPageShortLabel } from "./learningTarget";
@@ -46,22 +48,37 @@ export function learningLead(
     if (snapshot.viewer.kind === "teacher") {
       return { title: "参加者へ役割を割り当てます", detail: "先生用パネルで担当を確認し、準備ができたら次のフェーズへ進めます。", after: "各担当が同じ構成図を見られます。", targetId: "teacher-panel", targetLabel: "先生用パネルへ", state: "action" };
     }
+    if (!isSolo && snapshot.viewer.role && rolePracticeCompleted.has(snapshot.viewer.role as CoreRoleId)) {
+      return { title: "担当の説明を共有しました", detail: "ほかの機器の担当者と説明を読み比べましょう。", after: "先生が次の段階に進めます。", targetId: "role-practice-current", targetLabel: "説明へ", state: "complete" };
+    }
     return { title: "青く表示された「次にやること」だけを進めます", detail: isSolo ? `残り${remaining}役です。役割・情報・操作・結果・説明の5段階を、上から1つずつ進めます。` : "担当機器の目的を確認してから、情報・操作・結果・説明の順に進めます。", after: "完了すると次の役割または機器構成へ進めます。", targetId: "role-practice-current", targetLabel: "現在の課題へ", state: "action" };
   }
 
+  if (phase === "PROTOCOL" && snapshot.room.protocolIndex < protocolSteps.length &&
+      (!protocolReady(snapshot.room) || snapshot.room.observedSymptoms.length > 0)) {
+    return { title: "通信を進める前に、実験の条件を確認します", detail: "配線・IP設定・障害の有無を確認しましょう。", after: "止まった段階から再開します。", targetId: "mission-panel", targetLabel: "確認方法へ", state: "waiting" };
+  }
   if (!isSolo) {
     if (snapshot.viewer.kind === "teacher") {
       return { title: "先生用パネルで、このフェーズの進行を確認します", detail: "参加者の操作と活動履歴を見ながら、必要な案内や次のフェーズへの切り替えを行います。", after: "参加者全員の画面が同時に更新されます。", targetId: "teacher-panel", targetLabel: "先生用パネルへ", state: "action" };
     }
+    if (phase === "PROTOCOL" && snapshot.room.protocolIndex >= protocolSteps.length) {
+      return { title: "ページが届きました", detail: "名前を調べる通信とページを受け取る通信で、それぞれ誰が返事をしましたか。", after: "確認コマンドを試して説明します。", targetId: "practice-lab", targetLabel: "確認課題へ", state: "complete" };
+    }
     if (phase === "PROTOCOL" && snapshot.room.protocolIndex < protocolSteps.length) {
       const step = protocolSteps[snapshot.room.protocolIndex]!;
-      const actorAssigned = snapshot.room.participants.some((participant) => participant.role === step.actorRole);
-      if (actorAssigned && snapshot.viewer.role !== step.actorRole) {
+      const actorAssigned = snapshot.room.participants.find((participant) => participant.role === step.actorRole);
+      if (!canOperate(snapshot.room.participants, snapshot.viewer, [step.actorRole])) {
         return { title: `${roleDefinition(step.actorRole).label}の操作を待ちます`, detail: `担当者が進めると画面は自動で更新されます。その間、経路図で「${step.title}」を行っている機器の位置を見ます。`, after: "自分の担当になったら選択肢が押せるようになります。", targetId: "topology-panel", targetLabel: "現在地を見る", state: "waiting" };
       }
-      return actorAssigned
+      return snapshot.viewer.role === step.actorRole
         ? { title: `あなたの番です。全17段階の${step.index + 1}で、操作を1つ選びます`, detail: `${pageLabel}の表示に近づけるため、「${step.title}」を行う操作をA・B・Cから選びます。`, after: "目的に合う操作を選ぶと、次の通信段階へ進みます。", targetId: "mission-panel", targetLabel: "選択肢へ", state: "action" }
-        : { title: `班で担当します。全17段階の${step.index + 1}で、操作を1つ選びます`, detail: `${roleDefinition(step.actorRole).label}の担当者がいないため、班のみんなで「${step.title}」を行う操作を考えます。`, after: "班の誰かが目的に合う操作を選ぶと、全員の画面が次へ進みます。", targetId: "mission-panel", targetLabel: "選択肢へ", state: "action" };
+        : { title: `班で担当します。全17段階の${step.index + 1}で、操作を1つ選びます`, detail: `${roleDefinition(step.actorRole).label}は${actorAssigned ? "担当者が再接続するまで" : "未割当のため"}、班のみんなで「${step.title}」を行う操作を考えます。`, after: "班の誰かが目的に合う操作を選ぶと、全員の画面が次へ進みます。", targetId: "mission-panel", targetLabel: "選択肢へ", state: "action" };
+    }
+    if (phase === "DIAGNOSIS") {
+      if (hasMyExplanation(snapshot)) return { title: "班の説明と自分の説明を比べます", detail: "同じ回で違う点に着目した人の記録を読み、必要なら自分の説明を直します。", after: "先生のまとめを待ちます。", targetId: "practice-lab", targetLabel: "説明へ", state: "complete" };
+      if (snapshot.room.diagnostics.length) return { title: "班で同じ回の通信記録を比べます", detail: "自分の機器で受け取ったものを伝え、次の機器にも届いたかを聞きます。", after: "記録から考えた原因を説明して共有します。", targetId: "diagnosis-record", targetLabel: "記録へ", state: "action" };
+      return { title: "原因を予想し、確認方法を分担します", detail: "出口へのping、名前の問い合わせ、IPアドレスへのping、ページ取得のどれを試しますか。", after: "同じ回の記録を照合します。", targetId: "mission-panel", targetLabel: "原因の予想へ", state: "action" };
     }
     if (phase === "REFLECTION") {
       const myReflectionIds = new Set(snapshot.reflections.filter((item) => item.participantId === snapshot.viewer.participantId).map((item) => item.promptId));
@@ -92,7 +109,7 @@ export function learningLead(
   }
 
   if (phase === "ADDRESSING") {
-    const configured = snapshot.room.latestEvents.some((event) => event.type === "CONFIGURE_INTERFACE");
+    const configured = snapshot.room.configured ?? snapshot.room.latestEvents.some((event) => event.type === "CONFIGURE_INTERFACE");
     if (!configured) {
       return { title: "IP設定カードの青い「次にやること」を進めます", detail: "まず誤ったゲートウェイを試し、理由を読んでから推奨値へ戻して保存します。", after: "コマンドで保存結果を確認します。", targetId: "mission-panel", targetLabel: "IP設定カードへ", state: "action" };
     }
@@ -123,15 +140,15 @@ export function learningLead(
 
   if (phase === "DIAGNOSIS") {
     if (!practiceCompleted.has("TRACEROUTE")) {
-      return { title: "原因調査カードの青い「次にやること」を進めます", detail: `${pageLabel}が表示されない原因を、まず4候補から予想します。選ぶと、次の確認方法が表示されます。`, after: "通過したルータを順に表示し、最後に返事があった地点を確認します。", targetId: "mission-panel", targetLabel: "原因の予想へ", state: "action" };
+      return { title: "原因調査カードで予想し、通った道を確かめます", detail: `${pageLabel}が表示されない原因を、まず4候補から予想します。次に、コマンド実験で「通った道から失敗地点を絞る」を押します。`, after: "通過したルータを順に表示し、最後に返事があった地点を確認します。", targetId: "mission-panel", targetLabel: "原因の予想へ", state: "action" };
     }
     if (!practiceCompleted.has("HTTPS")) {
-      return { title: "「教材サイトからWebの応答が返るか確かめる」を押します", detail: "通信経路を確認した次は、暗号化の準備とWebページの応答まで正常かを調べます。", after: "2つの結果を比べて、原因がありそうな地点を説明します。", targetId: "practice-lab", targetLabel: "Web応答の確認へ", state: "action" };
+      return { title: `「${taskLabel(practiceTasks, "HTTPS")}」を押します`, detail: "通信経路を確認した次は、暗号化の準備とWebページの応答まで正常かを調べます。", after: "2つの結果を比べて、原因がありそうな地点を説明します。", targetId: "practice-lab", targetLabel: "Web応答の確認へ", state: "action" };
     }
     if (!hasMyExplanation(snapshot)) {
       return { title: "最後に返事があった地点と、その次の返事がない地点を書きます", detail: "コマンド実験の右側へ、画面に表示された結果を根拠に10文字以上で説明します。", after: "「振り返り」へ進めるようになります。", targetId: "practice-lab", targetLabel: "説明欄へ", state: "action" };
     }
-    return { title: "「次のステップへ」を押します", detail: "最初の予想・2つの確認コマンド・説明が完了しました。", after: "学んだことを3つの問いで振り返ります。", targetId: "solo-progress", targetLabel: "次へ進む", state: "complete" };
+    return { title: "「次のステップへ」を押します", detail: "2つの確認コマンドと説明の保存が完了しました。", after: "学んだことを3つの問いで振り返ります。", targetId: "solo-progress", targetLabel: "次へ進む", state: "complete" };
   }
 
   const myReflectionIds = new Set(snapshot.reflections.filter((item) => item.participantId === snapshot.viewer.participantId).map((item) => item.promptId));

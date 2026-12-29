@@ -161,18 +161,22 @@ export const DEFAULT_LINKS: TopologyLink[] = [
   { id: "internet-web", from: "internet", to: "web", medium: "仮想WAN", up: true },
 ];
 
-const allLayers = (protocol: ProtocolStep["protocol"], ttl: number): ProtocolStep["layers"] => {
+const allLayers = (protocol: ProtocolStep["protocol"], ttl: number, index: number): ProtocolStep["layers"] => {
+  const reply = [4, 5, 6, 9, 10, 13, 14, 15, 16].includes(index);
+  const server = protocol === "DNS" ? "1.1.1.1" : "203.0.113.80";
+  const service = protocol === "DNS" ? "DNSサーバ側53番" : "Webサーバ側443番";
+  const direction = reply ? `${server} → 192.168.10.23` : `192.168.10.23 → ${server}`;
   const application =
     protocol === "ARP"
       ? "PC内のARP機能が送る問い合わせ：192.168.10.1を使っている機器へ。あなたのMACアドレスを教えてください"
       : protocol === "DNS"
-        ? "DNSの問い合わせ：www.mext.go.jpのIPアドレスは？"
+        ? reply ? "DNSの回答：www.mext.go.jp → 203.0.113.80" : "DNSの問い合わせ：www.mext.go.jpのIPアドレスは？"
         : protocol === "TCP"
           ? "TCPの合図：Webサーバと確実に送受信する準備をしたい"
           : protocol === "TLS"
             ? "TLSのやり取り：Webサーバの証明書を確認し、暗号化の鍵を準備"
         : protocol === "HTTPS"
-          ? "学習指導要領ページの要求：GET /a_menu/shotou/new-cs/1384661.htm（TLSで暗号化）"
+          ? reply ? "Webサーバの応答：200 OK とHTML（TLSで暗号化）" : "学習指導要領ページの要求：GET /a_menu/shotou/new-cs/1384661.htm（TLSで暗号化）"
           : "通信内容を確認";
 
   return [
@@ -191,13 +195,14 @@ const allLayers = (protocol: ProtocolStep["protocol"], ttl: number): ProtocolSte
     {
       id: "transport",
       label: "PCとサーバの受付窓口（ポート番号）",
-      value: protocol === "DNS" ? "DNSへの質問：PC側53144番 → DNSサーバ側53番" : protocol === "ARP" ? "PCとルータの中にあるARP機能が、ポート番号を使わず同じLAN内で直接やり取り" : "Web通信：PC側53144番 → Webサーバ側443番",
+      value: protocol === "ARP" ? "PCとルータの中にあるARP機能が、ポート番号を使わず同じLAN内で直接やり取り"
+        : reply ? `${service} → PC側53144番` : `PC側53144番 → ${service}`,
       visibleTo: ["CLIENT_PC", "WEB_SERVER", "DNS_SERVER", "OBSERVER"],
     },
     {
       id: "network",
       label: protocol === "ARP" ? "ARPでMACアドレスを調べる対象" : "送信元と最終宛先のIP",
-      value: protocol === "ARP" ? "192.168.10.1（デフォルトゲートウェイであるルータのLAN側IP）" : `IPv4 192.168.10.23 → ${protocol === "DNS" ? "1.1.1.1" : "203.0.113.80"} / TTL ${ttl}`,
+      value: protocol === "ARP" ? "192.168.10.1（デフォルトゲートウェイであるルータのLAN側IP）" : `IPv4 ${direction} / TTL ${ttl}`,
       visibleTo: ["CLIENT_PC", "ROUTER", "OBSERVER"],
     },
     {
@@ -227,7 +232,7 @@ const step = (
   actorRole,
   nodeId,
   eventType,
-  layers: allLayers(protocol, ttl),
+  layers: allLayers(protocol, ttl, index),
   ttl,
 });
 

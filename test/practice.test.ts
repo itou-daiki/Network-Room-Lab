@@ -24,6 +24,19 @@ const customTarget: LearningTarget = {
 };
 
 describe("experiential practice commands", () => {
+  it("separates decisions from feedback and shows the actual direction of replies", () => {
+    const steps = protocolStepsForTarget(customTarget);
+    for (const step of steps) {
+      expect(protocolDecisionChoices(step).map(c => c.label)).not.toContain(step.description);
+    }
+    const layer = (index: number, id: string) => steps[index]?.layers.find(l => l.id === id)?.value;
+    expect(layer(3, "network")).toContain("192.168.10.23 → 1.1.1.1");
+    expect(layer(5, "network")).toContain("1.1.1.1 → 192.168.10.23");
+    expect(layer(5, "transport")).toContain("53番 → PC側");
+    expect(layer(6, "application")).toContain(customTarget.primaryIpv4);
+    expect(layer(13, "network")).toContain(`${customTarget.primaryIpv4} → 192.168.10.23`);
+    expect(layer(16, "application")).toContain("200 OK");
+  });
   it("provides one hands-on exercise with a single correct action for every core role", () => {
     expect(ROLE_PRACTICES.map((practice) => practice.role)).toEqual(CORE_ROLE_IDS);
     expect(new Set(ROLE_PRACTICES.map((practice) => practice.choices.findIndex((choice) => choice.correct))).size).toBe(3);

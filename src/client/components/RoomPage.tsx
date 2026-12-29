@@ -1,3 +1,4 @@
+import { canOperate, LINK_ROLES } from "../../shared/classroom";
 import { tabRooms } from "../roomStorage";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
@@ -15,9 +16,9 @@ import {
 import { PHASE_TERM_IDS } from "../../shared/glossary";
 import { targetPageLabel, targetPageShortLabel } from "../../shared/learningTarget";
 import { learningLead, type LearningLead } from "../../shared/learningLead";
-import { practiceTasksForTarget, protocolDecisionChoices, protocolTermIds, type PracticeMilestone } from "../../shared/practice";
+import { PHASE_PRACTICE_REQUIREMENTS, practiceTasksForTarget, protocolDecisionChoices, protocolTermIds, type PracticeMilestone } from "../../shared/practice";
 import { CORE_ROLE_IDS, type CoreRoleId } from "../../shared/rolePractice";
-import { validateInterfaceConfig } from "../../shared/network";
+import { protocolReady, validateInterfaceConfig } from "../../shared/network";
 import type {
   ClientAction,
   InterfaceConfig,
@@ -29,6 +30,7 @@ import { downloadRoomExport } from "../api";
 import type { AppSession } from "../session";
 import { useRoom } from "../useRoom";
 import { ContextTerms, GlossaryPanel } from "./Glossary";
+import { DiagnosisRecord } from "./DiagnosisRecord";
 import { LearningRouteMap } from "./LearningRouteMap";
 import { PracticeLab } from "./PracticeLab";
 import { RolePracticeLab } from "./RolePracticeLab";
@@ -120,13 +122,6 @@ function LearningTargetSummary({ snapshot }: { snapshot: RoomSnapshot }) {
   );
 }
 
-const PHASE_PRACTICE_REQUIREMENTS: Partial<Record<RoomSnapshot["room"]["phase"], PracticeMilestone[]>> = {
-  TOPOLOGY: ["PING_GATEWAY"],
-  ADDRESSING: ["IPCONFIG", "PING_GATEWAY"],
-  PROTOCOL: ["ARP", "NSLOOKUP", "PING_WEB"],
-  DIAGNOSIS: ["TRACEROUTE", "HTTPS"],
-};
-
 function SoloProgressControls({
   snapshot,
   busy,
@@ -145,7 +140,7 @@ function SoloProgressControls({
   const rolePracticeIncomplete = missingRoles.length > 0;
   const requiredPractice = PHASE_PRACTICE_REQUIREMENTS[snapshot.room.phase] ?? [];
   const missingPractice = requiredPractice.filter((milestone) => !practiceCompleted.has(milestone));
-  const practiceIncomplete = missingPractice.length > 0;
+  const practiceIncomplete = missingPractice.length > 0 || (snapshot.room.phase === "ADDRESSING" && !snapshot.room.configured);
   const explanationIncomplete = requiredPractice.length > 0 && !snapshot.explanations.some((item) => item.participantId === snapshot.viewer.participantId && item.phase === snapshot.room.phase);
   const nextDisabled = rolePracticeIncomplete || protocolIncomplete || topologyIncomplete || practiceIncomplete || explanationIncomplete;
   const progressHint = rolePracticeIncomplete
@@ -154,6 +149,8 @@ function SoloProgressControls({
     ? `${targetPageShortLabel(snapshot.room.learningTarget)}が表示されるまでの17段階を最後まで進めると、次へ移動できます。`
     : topologyIncomplete
       ? "切断を試した後は、すべての接続を元に戻してから進みます。"
+      : snapshot.room.phase === "ADDRESSING" && !snapshot.room.configured
+        ? "IP設定を保存してから確認コマンドを試します。"
       : practiceIncomplete
         ? `下のコマンド実験で「${missingPractice.map((milestone) => practiceTasks.find((task) => task.id === milestone)?.label ?? milestone).join("」「")}」を順番に実行します。`
         : explanationIncomplete
@@ -225,7 +222,7 @@ function LinkControl({ link, canEdit, busy, act }: { link: TopologyLink; canEdit
 function TopologyPanel({ snapshot, busy, act }: SharedPanelProps) {
   const room = snapshot.room;
   const currentStep = protocolStepsForTarget(room.learningTarget)[room.protocolIndex];
-  const editableRole = snapshot.viewer.role && ["ACCESS_POINT", "L2_SWITCH", "ROUTER"].includes(snapshot.viewer.role);
+  const editableRole = canOperate(room.participants, snapshot.viewer, LINK_ROLES);
   const canEdit = snapshot.viewer.kind === "teacher" || (room.phase === "TOPOLOGY" && (room.learningMode === "SOLO" || Boolean(editableRole)));
   const link = (id: string) => room.links.find((candidate) => candidate.id === id)!;
   const device = (id: string) => room.devices.find((candidate) => candidate.id === id)!;
@@ -265,7 +262,7 @@ function TopologyPanel({ snapshot, busy, act }: SharedPanelProps) {
         </div>
       </div>
 
-      {room.observedSymptoms.length > 0 && snapshot.viewer.kind === "participant" && (
+      {room.observedSymptoms.length > 0 && room.phase !== "DIAGNOSIS" && snapshot.viewer.kind === "participant" && (
         <div className="symptom-banner" role="status">
           <b>観察された症状</b>
           <span>{room.observedSymptoms.join(" / ")}</span>
@@ -278,11 +275,14 @@ function TopologyPanel({ snapshot, busy, act }: SharedPanelProps) {
 function AddressingMission({ snapshot, busy, act }: SharedPanelProps) {
   const [config, setConfig] = useState<InterfaceConfig>(snapshot.room.interfaceConfig);
   const [triedBadGateway, setTriedBadGateway] = useState(false);
-  useEffect(() => setConfig(snapshot.room.interfaceConfig), [snapshot.room.interfaceConfig]);
-  const canEdit = snapshot.viewer.kind === "teacher" || snapshot.room.learningMode === "SOLO" || snapshot.viewer.role === "CLIENT_PC";
+  const saved = snapshot.room.interfaceConfig;
+  useEffect(() => setConfig({ ...saved }), [saved.address, saved.prefix, saved.gateway, saved.dns]);
+  const canEdit = snapshot.room.learningMode === "SOLO" || canOperate(snapshot.room.participants, snapshot.viewer, ["CLIENT_PC"]);
   const configErrors = validateInterfaceConfig(config);
-  const configSaved = snapshot.room.latestEvents.some((event) => event.type === "CONFIGURE_INTERFACE");
-  const addressAction = configSaved
+  const configSaved = snapshot.room.configured ?? snapshot.room.latestEvents.some((event) => event.type === "CONFIGURE_INTERFACE");
+  const addressAction = !canEdit && !configSaved
+    ? { title: "PC担当の設定を見ます", detail: "PCの住所と出口の住所を見比べて、どの部分が同じか確かめましょう。" }
+    : configSaved
     ? { title: "設定を保存できました", detail: "次は下のコマンド実験で、まずPCの設定を表示し、次に出口のルータまで届くかを確かめます。" }
     : configErrors.length > 0
       ? { title: "赤い理由を読み、「推奨値へ戻す」を押します", detail: "エラーは学習用です。推奨値へ戻せば、元の正しい設定になります。" }
@@ -338,15 +338,17 @@ function ProtocolMission({ snapshot, busy, act }: SharedPanelProps) {
   const isSolo = snapshot.room.learningMode === "SOLO";
   const choices = useMemo(() => step ? protocolDecisionChoices(step) : [], [step]);
   const selectedChoice = choices.find((choice) => choice.id === selectedChoiceId);
-  const actorAssigned = step
-    ? snapshot.room.participants.some((participant) => participant.role === step.actorRole)
-    : false;
-  const canAdvance =
-    !complete &&
-    (snapshot.viewer.kind === "teacher" || isSolo || snapshot.viewer.role === step?.actorRole || !actorAssigned);
+  const canAdvance = step && (isSolo || canOperate(snapshot.room.participants, snapshot.viewer, [step.actorRole]));
 
-  useEffect(() => setSelectedChoiceId(null), [step?.id]);
+  useEffect(() => setSelectedChoiceId(null), [step?.id, snapshot.viewer.role, canAdvance]);
 
+  if (!complete && (!protocolReady(snapshot.room) || snapshot.room.observedSymptoms.length > 0)) {
+    return <div className="mission-callout warning diagnosis-hint">
+      <span>通信を一時停止しています</span>
+      <p>{isSolo ? "「前へ」でIP設定に戻り、推奨値を保存します。接続線も元に戻してから再開しましょう。" :
+        "接続線とPCの設定を確認しましょう。先生が条件を元に戻すと、止まった段階から再開できます。"}</p>
+    </div>;
+  }
   if (complete) {
     return (
       <div className="mission-complete">
@@ -358,7 +360,8 @@ function ProtocolMission({ snapshot, busy, act }: SharedPanelProps) {
   }
 
   const activeStep = step!;
-  const sharedUnassignedRole = !isSolo && !actorAssigned;
+  const assignee = snapshot.room.participants.find((p) => p.role === activeStep.actorRole);
+  const sharedUnassignedRole = !isSolo && assignee?.connectionState !== "online";
   const protocolAction = !canAdvance
     ? { title: `${roleDefinition(activeStep.actorRole).label}の操作を待ちます`, detail: "担当者が進めると、この画面は自動で次の段階へ切り替わります。" }
     : selectedChoice?.correct
@@ -366,7 +369,7 @@ function ProtocolMission({ snapshot, busy, act }: SharedPanelProps) {
       : selectedChoice
         ? { title: "表示された理由を読み、別の答えを選びます", detail: "間違えても減点されません。A・B・Cは何度でも選び直せます。" }
         : sharedUnassignedRole
-          ? { title: "この役割は、班のみんなで操作を選びます", detail: `${roleDefinition(activeStep.actorRole).label}の担当者がいないため、「${activeStep.title}」という目的を班で確認します。班の誰が操作しても大丈夫です。` }
+          ? { title: "この役割は、班のみんなで操作を選びます", detail: `${roleDefinition(activeStep.actorRole).label}は${assignee ? "担当者が再接続するまで" : "未割当のため"}班で担当します。「${activeStep.title}」という目的を班で確認します。班の誰が操作しても大丈夫です。` }
           : { title: `${pageLabel}の表示に必要な操作を、A・B・Cから1つ選びます`, detail: `いまは${roleDefinition(activeStep.actorRole).label}の担当です。「${activeStep.title}」という目的を手がかりにします。` };
 
   return (
@@ -417,37 +420,35 @@ function ProtocolMission({ snapshot, busy, act }: SharedPanelProps) {
 }
 
 function DiagnosisMission({ snapshot }: SharedPanelProps) {
-  const [hypothesis, setHypothesis] = useState("");
-  const latest = snapshot.room.diagnostics.at(-1);
+  const key = `network-room-lab:hypothesis:${snapshot.room.code}:${snapshot.viewer.participantId}:${snapshot.room.diagnosisRound}`;
+  const [hypothesis, setHypothesis] = useState(() => tabRooms.getItem(key) ?? "");
+  const solo = snapshot.room.learningMode === "SOLO";
+  const hasFault = snapshot.room.observedSymptoms.length > 0;
+  if (snapshot.viewer.kind === "teacher") {
+    const count = snapshot.explanations.filter(e => e.phase === "DIAGNOSIS").length;
+    return <div className="mission-callout diagnosis-hint"><span>{count}人が説明を保存</span>
+      <p>{hasFault ? "同じ回の記録で、どの機器に届き、どこから返事がなかったかを聞きます。修復の前に班の説明を確認してください。" : "正常時の記録を確認し、先生用メニューで障害を1つ選びます。修復後は同じコマンドを試します。"}</p>
+      <p>障害を変えると新しい調査に切り替わります。</p></div>;
+  }
   const hypotheses = [
     { id: "LINK", label: "PCからルータまでの接続" },
     { id: "GATEWAY", label: "PCの住所・外部への出口・ルータの道案内" },
     { id: "DNS", label: "Webサイト名をIPアドレスへ変えるDNSサーバ" },
     { id: "WEB", label: `Webサイトの証明書または${targetPageShortLabel(snapshot.room.learningTarget)}を返す機能` },
   ];
-  const latestToolLabel = latest
-    ? ({
-        PING: "相手まで届くかの確認（ping）",
-        NSLOOKUP: "Webサイト名からIPアドレスを調べる確認（nslookup）",
-        TRACEROUTE: "目的地までに通った道の確認（traceroute）",
-        HTTPS: `${targetPageShortLabel(snapshot.room.learningTarget)}の応答の確認（curl）`,
-      } as const)[latest.tool]
-    : "";
   return (
     <div className="diagnosis-mission">
-      <div className="mission-callout warning"><span>この実験の目的</span><p>{targetPageShortLabel(snapshot.room.learningTarget)}が表示されない原因を見つけます。まず原因になりそうな場所を予想し、その後に確認コマンドの結果を見て予想を直します。</p></div>
-      <div className="inline-learning-lead" role="status"><span>次にやること</span><div><b>{hypothesis ? "下のコマンド実験で「通った道から失敗地点を絞る」を押します" : "4つの候補から、原因だと思う場所を1つ選びます"}</b><p>{hypothesis ? "最初の予想を記録できました。通過したルータを順に表示して、最後に返事があった場所を確認します。" : "最初から正解する必要はありません。今の予想を1つ選べば進めます。"}</p></div></div>
+      <div className="mission-callout warning diagnosis-hint"><span>{hasFault ? "ページが開きません" : "現在の通信を確認"}</span>
+        <p>{hasFault ? "どこまで届いたでしょう。調べる前に原因の予想を1つ選びましょう。" : "正常なときと比べられるよう、同じコマンドで応答を確認しましょう。"}</p>
+      </div>
       <div className="hypothesis-choices" role="group" aria-label="原因についての最初の予想">
         {hypotheses.map((item) => (
-          <button type="button" key={item.id} className={hypothesis === item.id ? "active" : ""} aria-pressed={hypothesis === item.id} onClick={() => setHypothesis(item.id)}><span>{hypothesis === item.id ? "●" : "○"}</span>{item.label}</button>
+          <button type="button" key={item.id} className={hypothesis === item.id ? "active" : ""} aria-pressed={hypothesis === item.id} onClick={() => { tabRooms.setItem(key, item.id); setHypothesis(item.id); }}><span>{hypothesis === item.id ? "●" : "○"}</span>{item.label}</button>
         ))}
       </div>
-      <p className="diagnosis-next"><b>{hypothesis ? "最初の予想を記録しました。" : "まず原因だと思う場所を1つ選びましょう。"}</b>次に、下のコマンド実験で「PCの出口」「Webサイト名の変換」「目的地までに通ったルータ」を順番に確かめます。</p>
-      {latest && (
-        <div className={`latest-observation ${latest.success ? "success" : "failure"}`}>
-          <span>{latest.success ? "✓" : "!"}</span><div><b>直前の結果：{latestToolLabel}は{latest.success ? "成功" : "失敗"}</b><p>{latest.inference}</p></div>
-        </div>
-      )}
+      <p className="diagnosis-next" role="status">{hypothesis && <b>予想をこのタブに記録しました。 </b>}
+        {solo ? "traceroute と curl を試し、各機器の記録で予想を確かめましょう。" : "次に、班で確認方法を分担します。自分の機器には何が届きましたか。"}
+      </p>
       <ContextTerms ids={PHASE_TERM_IDS.DIAGNOSIS ?? []} title="原因を調べるときに出てきた用語" target={snapshot.room.learningTarget} />
     </div>
   );
@@ -459,8 +460,8 @@ function ReflectionMission({ snapshot, busy, act }: SharedPanelProps) {
     () => Object.fromEntries(snapshot.reflections.filter((item) => item.participantId === snapshot.viewer.participantId).map((item) => [item.promptId, item.response])),
     [snapshot.reflections, snapshot.viewer.participantId],
   );
-  const [responses, setResponses] = useState<Record<string, string>>(existing);
-  useEffect(() => setResponses(existing), [existing]);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const responses = { ...existing, ...drafts };
 
   if (snapshot.viewer.kind === "teacher") {
     return (
@@ -486,7 +487,7 @@ function ReflectionMission({ snapshot, busy, act }: SharedPanelProps) {
             <textarea
               rows={4}
               value={responses[prompt.id] ?? ""}
-              onChange={(event) => setResponses({ ...responses, [prompt.id]: event.target.value })}
+              onChange={(event) => setDrafts({ ...drafts, [prompt.id]: event.target.value })}
               placeholder="例：PCはWebサイトの住所を調べるために、まずDNSサーバへ質問した。"
             />
           </label>
@@ -508,7 +509,7 @@ function MissionPanel({ snapshot, busy, act }: SharedPanelProps) {
   let content: React.ReactNode;
 
   if (snapshot.room.phase === "LOBBY") {
-    content = <div className="lobby-mission"><div className="radar" aria-hidden="true"><i /><i /><i /></div><h3>チームがそろうのを待っています</h3><p>先生から聞いた部屋コード <b>{snapshot.room.code}</b> を入力して参加します。</p><span>{snapshot.room.participants.length} / {snapshot.room.capacity} 人が参加中</span></div>;
+    content = <div className="lobby-mission"><div className="radar" aria-hidden="true"><i /><i /><i /></div><h3>チームがそろうのを待っています</h3><p>先生から聞いた部屋コード <b>{snapshot.room.code}</b> を使います。途中からでも参加できます。</p><span>{snapshot.room.participants.filter(p => p.connectionState === "online").length} 人接続中 / {snapshot.room.participants.length} 人登録 / 定員 {snapshot.room.capacity} 人</span></div>;
   } else if (snapshot.room.phase === "ROLES") {
     content = snapshot.room.learningMode === "SOLO" ? (
       <div className="solo-role-overview">
@@ -539,7 +540,7 @@ function MissionPanel({ snapshot, busy, act }: SharedPanelProps) {
   } else if (snapshot.room.phase === "PROTOCOL") {
     content = <ProtocolMission snapshot={snapshot} busy={busy} act={act} />;
   } else if (snapshot.room.phase === "DIAGNOSIS") {
-    content = <DiagnosisMission snapshot={snapshot} busy={busy} act={act} />;
+    content = <DiagnosisMission key={snapshot.room.diagnosisRound} snapshot={snapshot} busy={busy} act={act} />;
   } else {
     content = <ReflectionMission snapshot={snapshot} busy={busy} act={act} />;
   }
@@ -597,7 +598,7 @@ function ParticipantsPanel({ snapshot }: { snapshot: RoomSnapshot }) {
       <div className="participant-list">
         {snapshot.room.participants.map((participant) => {
           const role = roleDefinition(participant.role);
-          return <div className="participant" key={participant.id}><span className={`presence ${participant.connectionState}`} /><div className="avatar" style={{ background: role.accent }}>{participant.displayName.slice(0, 1).toUpperCase()}</div><div><b>{participant.displayName}</b><small>{role.label}</small></div><em>{role.shortLabel}</em></div>;
+          return <div className="participant" key={participant.id}><span className={`presence ${participant.connectionState}`} /><div className="avatar" style={{ background: role.accent }}>{participant.displayName.slice(0, 1).toUpperCase()}</div><div><b>{participant.displayName}</b><small>{role.label}・{participant.connectionState === "online" ? "接続中" : "切断中"}</small></div><em>{role.shortLabel}</em></div>;
         })}
         {snapshot.room.participants.length === 0 && <p className="empty-state">まだ参加者はいません。部屋コードを伝えて、参加を待ちましょう。</p>}
       </div>
@@ -637,8 +638,10 @@ function TeacherPanel({ snapshot, busy, act, session }: SharedPanelProps & { ses
           <label className="teacher-message">チームへの指示<div><input maxLength={240} value={message} onChange={(event) => setMessage(event.target.value)} /><button disabled={busy || !message.trim()} onClick={() => void act({ type: "TEACHER_MESSAGE", text: message })}>送信</button></div></label>
         </div>
         <div>
-          <h3>役割割当</h3>
-          <div className="role-assignments">{snapshot.room.participants.map((participant) => <label key={participant.id}><span>{participant.displayName}</span><select value={participant.role} disabled={busy} onChange={(event) => void act({ type: "ASSIGN_ROLE", participantId: participant.id, role: event.target.value as ParticipantPublic["role"] })}>{ROLE_DEFINITIONS.map((role) => <option value={role.id} key={role.id}>{role.label}</option>)}</select></label>)}</div>
+          <h3>役割割当　{snapshot.room.participants.filter(p => p.connectionState === "online").length}人接続中 / 定員{snapshot.room.capacity}人</h3>
+          {!snapshot.room.participants.length && <p className="assignment-guide">まだ登録がありません。部屋コード {snapshot.room.code} で途中からも参加できます。</p>}
+          <p className="assignment-guide">担当済みの役を選ぶと交代します。未割当の役と切断中の役は班で操作できます。</p>
+          <div className="role-assignments">{snapshot.room.participants.map((participant) => <label key={participant.id}><span>{participant.displayName}<small>{participant.connectionState === "offline" ? "切断中" : snapshot.explanations.some(e => e.phase === snapshot.room.phase && e.participantId === participant.id) ? "説明済み" : "接続中"}</small></span><select aria-label={`${participant.displayName}の担当`} value={participant.role} disabled={busy} onChange={(event) => void act({ type: "ASSIGN_ROLE", participantId: participant.id, role: event.target.value as ParticipantPublic["role"] })}>{ROLE_DEFINITIONS.map((role) => <option value={role.id} key={role.id}>{role.label}</option>)}</select></label>)}</div>
         </div>
         <div>
           <h3>学習用の障害を起こす</h3>
@@ -651,12 +654,16 @@ function TeacherPanel({ snapshot, busy, act, session }: SharedPanelProps & { ses
 }
 
 export function RoomPage({ session, onLeave }: RoomPageProps) {
-  const { snapshot, connectionStatus, error, busy, act, performAction, dismissError } = useRoom(session);
+  const { snapshot, connectionStatus, error, busy, act: submit, performAction, dismissError } = useRoom(session);
+  // Button actions report failures in the room alert. Forms that need to distinguish
+  // a saved submission from a failed one await the original rejecting promise.
+  const act = (action: ClientAction) => submit(action).catch(() => undefined);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
   const [practiceCompleted, setPracticeCompleted] = useState<Set<PracticeMilestone>>(() => new Set());
   const [rolePracticeCompleted, setRolePracticeCompleted] = useState<Set<CoreRoleId>>(() => new Set());
-  const practiceStorageKey = snapshot?.viewer.participantId ? `network-room-lab:practice:${snapshot.room.code}:${snapshot.viewer.participantId}` : undefined;
+  const exercise = snapshot?.room.phase === "DIAGNOSIS" ? `DIAGNOSIS:${snapshot.room.diagnosisRound}` : snapshot?.room.phase;
+  const practiceStorageKey = snapshot?.viewer.participantId ? `network-room-lab:practice:${snapshot.room.code}:${snapshot.viewer.participantId}:${exercise}` : undefined;
   const rolePracticeStorageKey = snapshot?.viewer.participantId ? `network-room-lab:role-practice:${snapshot.room.code}:${snapshot.viewer.participantId}` : undefined;
 
   useEffect(() => {
@@ -684,7 +691,7 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
   }
 
   if (snapshot.room.learningMode === "QUIZ") {
-    return <QuizRoom snapshot={snapshot} connectionStatus={connectionStatus} error={error} busy={busy} act={act} dismissError={dismissError} onLeave={onLeave} session={session} />;
+    return <QuizRoom snapshot={snapshot} connectionStatus={connectionStatus} error={error} busy={busy} act={submit} dismissError={dismissError} onLeave={onLeave} session={session} />;
   }
 
   const copyCode = async () => {
@@ -701,6 +708,8 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
   const isSolo = snapshot.room.learningMode === "SOLO";
   const focusedRolePractice = snapshot.room.phase === "ROLES" && snapshot.viewer.kind !== "teacher";
   const focusedSoloPhase = isSolo && snapshot.room.phase !== "ROLES";
+  const investigating = snapshot.room.phase === "DIAGNOSIS";
+  const reviewing = snapshot.room.phase === "REFLECTION" && snapshot.room.diagnostics.length > 0;
   const showPractice = Boolean(PHASE_PRACTICE_REQUIREMENTS[snapshot.room.phase]);
   const nextAction = learningLead(snapshot, practiceCompleted, rolePracticeCompleted);
   const activeProtocolStep = protocolStepsForTarget(snapshot.room.learningTarget)[snapshot.room.protocolIndex];
@@ -741,19 +750,19 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
       <PhaseStepper snapshot={snapshot} />
       <LearningCoach lead={nextAction} />
       {snapshot.viewer.kind === "teacher" && <TeacherPanel snapshot={snapshot} busy={busy} act={act} session={session} />}
-      {snapshot.room.phase !== "ROLES" && <LearningRouteMap activeNodeId={activeRouteNode} focus={routeFocus} target={snapshot.room.learningTarget} />}
+      {!investigating && !reviewing && snapshot.room.phase !== "ROLES" && <LearningRouteMap activeNodeId={activeRouteNode} focus={routeFocus} target={snapshot.room.learningTarget} />}
       {isSolo && snapshot.room.phase !== "ROLES" && <SoloProgressControls snapshot={snapshot} busy={busy} act={act} practiceCompleted={practiceCompleted} rolePracticeCompleted={rolePracticeCompleted} />}
       {copyError && <div className="room-error" role="alert">コピーできませんでした。部屋コードは {snapshot.room.code} です。<button onClick={() => setCopyError(false)}>閉じる</button></div>}
       {error && <div className="room-error" role="alert"><span>!</span>{error}<button onClick={dismissError}>閉じる</button></div>}
 
-      <main className={`room-grid ${focusedRolePractice ? "focused-learning" : focusedSoloPhase ? "guided-learning" : ""}`}>
+      <main className={`room-grid ${focusedRolePractice ? "focused-learning" : focusedSoloPhase ? "guided-learning" : investigating || reviewing ? "investigating" : ""}`}>
         {focusedRolePractice ? (
           <>
             <RolePracticeLab
               snapshot={snapshot}
               completed={rolePracticeCompleted}
               onComplete={completeRolePractice}
-              act={act}
+              act={submit}
               busy={busy}
               onContinue={isSolo ? () => void act({ type: "CHANGE_PHASE", phase: "TOPOLOGY" }) : undefined}
             />
@@ -761,7 +770,7 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
               <summary><span>＋</span><div><b>いまの操作を別の図や用語説明でも確認する</b><small>役割の5段階を終えてから、通信全体を見直したいときに開きます</small></div></summary>
               <div className="room-support-grid">
                 <TopologyPanel snapshot={snapshot} busy={busy} act={act} />
-                <PacketInspector snapshot={snapshot} />
+                {!investigating && !reviewing && <PacketInspector snapshot={snapshot} />}
                 <GlossaryPanel target={snapshot.room.learningTarget} />
               </div>
             </details>
@@ -769,13 +778,14 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
         ) : focusedSoloPhase ? (
           <>
             <MissionPanel snapshot={snapshot} busy={busy} act={act} />
+            {(investigating || reviewing) && <DiagnosisRecord key={`record-${exercise}`} snapshot={snapshot} />}
             {snapshot.room.phase === "TOPOLOGY" && <TopologyPanel snapshot={snapshot} busy={busy} act={act} />}
-            {showPractice && <PracticeLab snapshot={snapshot} busy={busy} act={performAction} completed={practiceCompleted} onComplete={completePractice} />}
+            {showPractice && <PracticeLab key={exercise} snapshot={snapshot} busy={busy} act={performAction} completed={practiceCompleted} onComplete={completePractice} />}
             <details className="learning-support-drawer">
               <summary><span>＋</span><div><b>いまの操作を別の資料でも確認する</b><small>通信の全体図、データの中身、これまでの操作、用語説明を見直せます</small></div></summary>
               <div className="room-support-grid">
                 {snapshot.room.phase !== "TOPOLOGY" && <TopologyPanel snapshot={snapshot} busy={busy} act={act} />}
-                <PacketInspector snapshot={snapshot} />
+                {!investigating && !reviewing && <PacketInspector snapshot={snapshot} />}
                 <EventPanel snapshot={snapshot} />
                 <GlossaryPanel target={snapshot.room.learningTarget} />
               </div>
@@ -783,13 +793,14 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
           </>
         ) : (
           <>
-            <section className="network-observation-stack" aria-label="通信経路と流れているデータ">
+            {!investigating && !reviewing && <section className="network-observation-stack" aria-label="通信経路と流れているデータ">
               <TopologyPanel snapshot={snapshot} busy={busy} act={act} />
               <PacketInspector snapshot={snapshot} />
-            </section>
+            </section>}
             <MissionPanel snapshot={snapshot} busy={busy} act={act} />
-            {snapshot.room.phase === "ROLES" && <RolePracticeLab snapshot={snapshot} completed={rolePracticeCompleted} onComplete={completeRolePractice} act={act} busy={busy} />}
-            {showPractice && <PracticeLab
+            {(investigating || reviewing) && <DiagnosisRecord key={`record-${exercise}`} snapshot={snapshot} />}
+            {snapshot.room.phase === "ROLES" && <RolePracticeLab snapshot={snapshot} completed={rolePracticeCompleted} onComplete={completeRolePractice} act={submit} busy={busy} />}
+            {showPractice && <PracticeLab key={exercise}
               snapshot={snapshot}
               busy={busy}
               act={performAction}

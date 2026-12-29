@@ -44,6 +44,7 @@ const createRoomSchema = z
 
 const joinRoomSchema = z
   .object({
+    joinKey: z.string().regex(/^[0-9a-f]{64}$/).optional(),
     displayName: z.string().trim().min(1, "表示名を入力してください。").max(32),
     group: z.number().int().min(0).max(MAX_GROUP_NUMBER).default(0),
   })
@@ -209,7 +210,7 @@ async function handleRoomRoute(
 
   if (subroute === "join" && method === "POST") {
     const body = parseWithSchema(joinRoomSchema, await readJson(request));
-    const result = await stub.join(body.displayName, body.group);
+    const result = await stub.join(body.displayName, body.group, body.joinKey);
     const response: JoinRoomResponse = result;
     return json(response, { status: 201 });
   }

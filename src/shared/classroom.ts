@@ -1,4 +1,4 @@
-import type { CreateRoomRequest } from "./types";
+import type { CreateRoomRequest, ParticipantPublic, RoleId, ViewerContext } from "./types";
 
 export const MIN_CLASSROOM_GROUP_SIZE = 2;
 export const MAX_CLASSROOM_GROUP_SIZE = 6;
@@ -34,4 +34,20 @@ export function buildClassroomRoomRequests(
     learningMode: "CLASSROOM",
     targetUrl: targetUrl.trim(),
   }));
+}
+
+export const LINK_ROLES: RoleId[] = ["ACCESS_POINT", "L2_SWITCH", "ROUTER"];
+
+// An absent role is shared. A disconnected learner keeps their seat, and only
+// classmates who are actually connected may stand in until they return.
+export function canOperate(
+  participants: ParticipantPublic[],
+  viewer: ViewerContext,
+  roles: RoleId[],
+): boolean {
+  if (viewer.kind === "teacher" || (viewer.role && roles.includes(viewer.role))) return true;
+  const assigned = participants.filter((p) => roles.includes(p.role));
+  if (!assigned.length) return true;
+  return !assigned.some((p) => p.connectionState === "online")
+    && participants.some((p) => p.id === viewer.participantId && p.connectionState === "online");
 }

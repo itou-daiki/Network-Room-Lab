@@ -1,4 +1,4 @@
-import { localRooms } from "../roomStorage";
+import { localRooms, tabRooms } from "../roomStorage";
 import { FormEvent, useState } from "react";
 
 import {
@@ -81,6 +81,7 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
   const [copiedRoom, setCopiedRoom] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const previousSeat = previousSessions.find((item) => item.code === roomCode && item.mode === "participant");
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -136,7 +137,12 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
       } else {
         const code = roomCode.trim().toUpperCase();
         if (!/^[A-Z2-9]{6}$/.test(code)) throw new Error("部屋コードは英数字6文字で入力してください。");
-        const participant = await joinRoom(code, { displayName, group });
+        const pending = `network-room-lab:joining:${code}:${displayName.trim()}:${group}`;
+        const joinKey = tabRooms.getItem(pending) ??
+          Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
+        tabRooms.setItem(pending, joinKey);
+        const participant = await joinRoom(code, { displayName, group, joinKey });
+        tabRooms.removeItem(pending);
         onEnterRoom({ code, token: participant.participantToken, mode: "participant" });
       }
     } catch (caught) {
@@ -215,6 +221,8 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
                     required
                   />
                 </label>
+                {previousSeat && <button className="secondary-button resume-seat" type="button" disabled={busy}
+                  onClick={() => onEnterRoom(previousSeat)}>{roomCode} に前の担当・記録で再入室</button>}
                 <label>
                   あなたの表示名
                   <input
@@ -335,7 +343,7 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
 
             {error && <div className="form-error" role="alert">{error}</div>}
             {!showingCreatedRooms && <button className="primary-button entry-submit" disabled={busy}>
-              {busy ? mode === "create" ? `${createProgress} / ${roomCount}部屋を作成中…` : mode === "solo" ? "DNSを確認して学習を準備しています…" : "接続しています…" : mode === "join" ? "この部屋に参加する" : mode === "quiz" ? "知識確認の部屋を１つ作る" : mode === "solo" ? "このURLでひとり学習を始める" : `${roomCount}部屋を一括作成する`}
+              {busy ? mode === "create" ? `${createProgress} / ${roomCount}部屋を作成中…` : mode === "solo" ? "DNSを確認して学習を準備しています…" : "接続しています…" : mode === "join" ? previousSeat ? "別の参加者として新しく登録" : "この部屋に参加する" : mode === "quiz" ? "知識確認の部屋を１つ作る" : mode === "solo" ? "このURLでひとり学習を始める" : `${roomCount}部屋を一括作成する`}
             </button>}
             <p className="privacy-note">{mode === "create" ? "部屋の有効期限は作成から30日間です。" : mode === "solo" ? "表示名には班名や番号などを使いましょう。" : "表示名・班・回答はサーバーに保存されます。知識確認では講師が個人の結果を確認でき、参加者には班の集計が表示されます。個人情報は入力しないでください。"}</p>
           </form>

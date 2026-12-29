@@ -71,6 +71,162 @@ async function action(code: string, token: string, roomVersion: number, payload:
 }
 
 describe("Network Room API", () => {
+  it("does not advance a broken path or unlock the diagnosis before a probe", async () => {
+    const { code, teacherToken } = await createTestRoom(2);
+    const pc = await join(code, "確認係");
+    await action(code, teacherToken, 2, { type: "CHANGE_PHASE", phase: "TOPOLOGY" });
+    await action(code, teacherToken, 3, { type: "TOGGLE_LINK", linkId: "pc-ap" });
+    await action(code, teacherToken, 4, { type: "CHANGE_PHASE", phase: "PROTOCOL" });
+    expect((await action(code, pc.participantToken, 5, { type: "ADVANCE_PROTOCOL", decision: "送信" })).status).toBe(409);
+    expect((await snapshot(code, pc.participantToken)).room.protocolIndex).toBe(0);
+    await action(code, teacherToken, 5, { type: "TOGGLE_LINK", linkId: "pc-ap" });
+    expect((await action(code, pc.participantToken, 6, { type: "ADVANCE_PROTOCOL", decision: "再送" })).status).toBe(200);
+    await action(code, teacherToken, 7, { type: "CHANGE_PHASE", phase: "DIAGNOSIS" });
+    expect((await action(code, pc.participantToken, 8, {
+      type: "SUBMIT_EXPLANATION", phase: "DIAGNOSIS", text: "確認結果がまだありません。",
+    })).status).toBe(409);
+  });
+
+  it("keeps the current turn when four roles arrive late and resets only once on a replay", async () => {
+    const { code, teacherToken } = await createTestRoom();
+    const members = [await join(code, "端末"), await join(code, "無線")];
+    const phase = await action(code, teacherToken, 3, { type: "CHANGE_PHASE", phase: "PROTOCOL" });
+    expect(phase.status).toBe(200);
+    const step = (member: JoinRoomResponse, version: number) => action(code, member.participantToken, version, {
+      type: "ADVANCE_PROTOCOL", decision: "次の通信の操作を選んだ。",
+    });
+    expect((await step(members[0]!, 4)).status).toBe(200);
+    expect((await step(members[1]!, 5)).status).toBe(200);
+    for (const name of ["スイッチ", "出口", "名前", "ページ"]) members.push(await join(code, name));
+    const late = await snapshot(code, members[2]!.participantToken);
+    expect(late.room.protocolIndex).toBe(2);
+    expect(late.viewer.role).toBe("L2_SWITCH");
+    expect((await step(members[1]!, 6)).status).toBe(409);
+    expect((await step(members[1]!, 10)).status).toBe(403);
+    let version = 10;
+    for (const index of [2, 3, 4, 3, 2, 0, 3, 5, 5, 0, 0, 5, 3, 2, 0]) {
+      expect((await step(members[index]!, version++)).status).toBe(200);
+    }
+    expect((await snapshot(code, teacherToken)).room.protocolIndex).toBe(17);
+    const replay = () => action(code, teacherToken, version, { type: "RESET_PROTOCOL" });
+    expect((await Promise.all([replay(), replay()])).map(r => r.status).sort()).toEqual([200, 409]);
+    const after = await snapshot(code, teacherToken);
+    expect(after.room.protocolIndex).toBe(0);
+    expect(after.room.participants.map(p => p.role).sort()).toEqual(members.map(p => p.role).sort());
+  }, 90000);
+
+  it("shows observations for the same attempt, saves independent diagnoses, and starts clean after repair", async () => {
+    const { code, teacherToken } = await createTestRoom();
+    const pc = await join(code, "端末");
+    const ap = await join(code, "中継");
+    const teacher = async (payload: object) =>
+      action(code, teacherToken, (await snapshot(code, teacherToken)).room.version, payload);
+    const run = (member: JoinRoomResponse, version: number, tool: string, target: string) =>
+      action(code, member.participantToken, version, { type: "RUN_DIAGNOSTIC", tool, target });
+    await teacher({ type: "CHANGE_PHASE", phase: "PROTOCOL" });
+    await run(pc, 4, "PING", "192.168.10.1");
+    await teacher({ type: "CHANGE_PHASE", phase: "DIAGNOSIS" });
+    await teacher({ type: "INJECT_FAULT", faultType: "DNS_DOWN" });
+    const initial = await snapshot(code, pc.participantToken);
+    expect(initial.room.diagnostics).toEqual([]);
+    const [lookup, ping] = await Promise.all([
+      run(pc, initial.room.version, "NSLOOKUP", initial.room.learningTarget.hostname),
+      run(ap, initial.room.version, "PING", initial.room.learningTarget.primaryIpv4),
+    ]);
+    expect([lookup.status, ping.status]).toEqual([200, 200]);
+    const result = (await lookup.json<{ diagnostic: import("../src/shared/types").DiagnosticResult }>()).diagnostic;
+    expect(result.success).toBe(false);
+    expect(result.inference).toBe("");
+    expect(result.observations?.CLIENT_PC).toContain("時間切れ");
+    expect(result.observations?.ACCESS_POINT).toBeUndefined();
+    const apState = await snapshot(code, ap.participantToken);
+    const seen = apState.room.diagnostics.find(d => d.id === result.id)!;
+    expect(seen.observations?.ACCESS_POINT).toContain("有線");
+    expect(seen.observations?.CLIENT_PC).toBeUndefined();
+    expect(seen.observations?.DNS_SERVER).toContain("応答");
+    expect(seen.inference).toBe("");
+    const write = (member: JoinRoomResponse) => action(code, member.participantToken, apState.room.version, {
+      type: "SUBMIT_EXPLANATION", phase: "DIAGNOSIS", text: "IP宛ての返事と名前宛ての時間切れを比べた。",
+    });
+    expect((await write(pc)).status).toBe(200);
+    expect((await snapshot(code, ap.participantToken)).explanations).toHaveLength(0);
+    expect((await write(ap)).status).toBe(200);
+    expect((await snapshot(code, ap.participantToken)).explanations).toHaveLength(2);
+    await teacher({ type: "CLEAR_FAULT" });
+    const repaired = await snapshot(code, pc.participantToken);
+    expect(repaired.room.diagnostics).toHaveLength(0);
+    expect(repaired.explanations).toHaveLength(0);
+    expect((await run(pc, apState.room.version, "NSLOOKUP", initial.room.learningTarget.hostname)).status).toBe(409);
+    const retry = await run(pc, repaired.room.version, "NSLOOKUP", initial.room.learningTarget.hostname);
+    expect((await retry.json<{ diagnostic: {success: boolean} }>()).diagnostic.success).toBe(true);
+  });
+
+  it("allows a connected classmate to cover a disconnected role until it reconnects, without skipping steps", async () => {
+    const { code, teacherToken } = await createTestRoom();
+    const pc = await join(code, "端末");
+    const ap = await join(code, "中継");
+    await action(code, teacherToken, 3, { type: "CHANGE_PHASE", phase: "PROTOCOL" });
+    const connect = async (member: JoinRoomResponse) => {
+      const response = await SELF.fetch(`http://example.com/api/rooms/${code}/socket?token=${member.participantToken}`, { headers: { Upgrade: "websocket" } });
+      const socket = response.webSocket!;
+      socket.accept();
+      return socket;
+    };
+    const first = await connect(pc);
+    const advance = (version: number) => action(code, pc.participantToken, version, { type: "ADVANCE_PROTOCOL", decision: "次の機器へ渡す" });
+    expect((await advance(4)).status).toBe(200);
+    const second = await connect(ap);
+    expect((await advance(5)).status).toBe(403);
+    second.close(1000);
+    await expect.poll(async () => (await snapshot(code, teacherToken)).room.participants.find(p => p.id === ap.participantId)?.connectionState).toBe("offline");
+    const race = await Promise.all([advance(5), advance(5)]);
+    expect(race.map((r) => r.status).sort()).toEqual([200, 409]);
+    const resumed = await connect(ap);
+    const current = await snapshot(code, ap.participantToken);
+    expect(current.viewer.role).toBe("ACCESS_POINT");
+    expect(current.room.protocolIndex).toBe(2);
+    first.close(1000);
+    resumed.close(1000);
+  });
+
+  it("replays a lost join response even at capacity, and swaps occupied roles without duplicates", async () => {
+    const { code, teacherToken } = await createTestRoom(2);
+    const retry = () => SELF.fetch(`http://example.com/api/rooms/${code}/join`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ displayName: "同じ表示名", joinKey: "a".repeat(64) }),
+    });
+    const both = await Promise.all([retry(), retry()]);
+    expect(both.map((r) => r.status)).toEqual([201, 201]);
+    const pc = await both[0]!.json<JoinRoomResponse>();
+    expect(await both[1]!.json()).toEqual(pc);
+    const ap = await join(code, "同じ表示名");
+    expect(ap.role).toBe("ACCESS_POINT");
+    expect((await action(code, teacherToken, 3, { type: "ASSIGN_ROLE", participantId: ap.participantId, role: "CLIENT_PC" })).status).toBe(200);
+    expect(await (await retry()).json()).toEqual({ ...pc, role: "ACCESS_POINT" });
+    const state = await snapshot(code, teacherToken);
+    expect(state.room.participants).toHaveLength(2);
+    expect(state.room.participants.find(p => p.id === ap.participantId)?.role).toBe("CLIENT_PC");
+    expect(state.room.version).toBe(4);
+    expect(JSON.stringify(state)).not.toContain("a".repeat(64));
+  });
+
+  it("accepts concurrent role explanations but rejects a stale overwrite and an old phase", async () => {
+    const { code, teacherToken } = await createTestRoom();
+    const classmates = await Promise.all(["端末", "中継"].map((name) => join(code, name)));
+    const change = (phase: string, version: number) => action(code, teacherToken, version, { type: "CHANGE_PHASE", phase });
+    await change("ROLES", 3);
+    const submit = (participant: JoinRoomResponse, version: number) =>
+      action(code, participant.participantToken, version, {
+        type: "SUBMIT_EXPLANATION", phase: "ROLES", text: "受け取った情報を確認して次へ渡した。",
+      });
+    const responses = await Promise.all(classmates.map((member) => submit(member, 4)));
+    expect(responses.map((r) => r.status)).toEqual([200, 200]);
+    expect((await snapshot(code, teacherToken)).explanations).toHaveLength(2);
+    expect((await submit(classmates[0]!, 4)).status).toBe(409);
+    await change("TOPOLOGY", 6);
+    expect((await submit(classmates[0]!, 7)).status).toBe(403);
+  });
+
   it("stores the teacher-selected URL and the public DNS A-record response", async () => {
     const room = await createTestRoom(4, "https://example.com/network/lesson?unit=1#start");
     const state = await snapshot(room.code, room.teacherToken);

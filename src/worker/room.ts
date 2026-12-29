@@ -3,9 +3,9 @@ import { timingSafeEqual } from "node:crypto";
 
 import { DurableObject } from "cloudflare:workers";
 
-import { MAX_CLASSROOM_GROUP_SIZE, MIN_CLASSROOM_GROUP_SIZE } from "../shared/classroom";
+import { canOperate, LINK_ROLES, MAX_CLASSROOM_GROUP_SIZE, MIN_CLASSROOM_GROUP_SIZE } from "../shared/classroom";
 import { unavailableLegacyTarget } from "../shared/learningTarget";
-import { faultDetails, simulateDiagnostic, validateInterfaceConfig } from "../shared/network";
+import { faultDetails, protocolReady, simulateDiagnostic, validateInterfaceConfig } from "../shared/network";
 import { defaultQuizState, isValidGroupNumber, findQuestion, participantScore, groupScore, allGroupScores, QUIZ_QUESTIONS, type QuizState, type QuizAnswer } from "../shared/quiz";
 import {
   DEFAULT_LINKS,
@@ -63,6 +63,9 @@ interface StoredRoom {
     dns: string;
   };
   protocolIndex: number;
+  diagnosisRound?: number;
+  reportedBy?: string[];
+  configured?: boolean;
   activeFaults: ActiveFault[];
   diagnostics: DiagnosticResult[];
   quiz: QuizState;
@@ -134,6 +137,7 @@ interface InitInput {
 }
 
 interface ActionResult {
+  diagnostic?: DiagnosticResult;
   event?: RoomEvent;
   roomVersion: number;
 }
@@ -204,6 +208,31 @@ function learnerEvent(event: RoomEvent): RoomEvent {
   if (event.type !== "INJECT_FAULT" && event.type !== "CLEAR_FAULT") return event;
   const summary = event.type === "INJECT_FAULT" ? "通信に障害が発生しました" : "障害を修復しました";
   return { ...event, summary, payload: {} };
+}
+
+// Keep each role's observations private until the learner shares an explanation.
+// A missing role can be read by the same classmates who can operate it.
+function diagnosticView(
+  result: DiagnosticResult,
+  room: StoredRoom,
+  viewer: ViewerContext,
+  participants: ParticipantPublic[],
+): DiagnosticResult {
+  if (viewer.kind === "teacher") return result;
+  const investigating = room.phase === "DIAGNOSIS" || room.activeFaults.length > 0;
+  const reported = room.phase === "REFLECTION" || (room.phase === "DIAGNOSIS" && room.reportedBy?.includes(viewer.participantId!));
+  const observations = { ...result.observations };
+  if (room.learningMode === "CLASSROOM" && !reported) {
+    for (const role of ROLE_ORDER) {
+      if (!canOperate(participants, viewer, [role])) delete observations[role];
+    }
+  }
+  return {
+    ...result,
+    observations,
+    inference: investigating && !reported ? "" : result.inference,
+    output: investigating && result.actorId !== viewer.participantId && !reported ? [] : result.output,
+  };
 }
 
 function eventFromRow(row: EventRow): RoomEvent {
@@ -386,8 +415,12 @@ export class RoomDurableObject extends DurableObject<Env> {
     };
   }
 
-  async join(displayNameInput: string, group = 0): Promise<JoinResult> {
-    const participantToken = randomToken();
+  async join(displayNameInput: string, group = 0, joinKey?: string): Promise<JoinResult> {
+    // A retry must identify the original seat even when the first response was lost.
+    // Scope the secret to this room. Never store or broadcast the key or raw token.
+    const participantToken = joinKey
+      ? await sha256Hex(`join:${this.loadRoom().teacherTokenHash}:${joinKey}`)
+      : randomToken();
     const tokenHash = await sha256Hex(participantToken);
     // Check availability and commit without yielding to a concurrent join.
     const room = this.loadRoom();
@@ -396,11 +429,17 @@ export class RoomDurableObject extends DurableObject<Env> {
     const displayName = displayNameInput.trim().replace(/\s+/g, " ").slice(0, 32);
     if (displayName.length < 1) throw new Error("BAD_REQUEST: 表示名を入力してください。");
     if (!isValidGroupNumber(group) || (room.learningMode === "QUIZ" && group === 0)) throw new Error("BAD_REQUEST: 班番号は1以上の安全な整数で入力してください。");
-    if (this.loadParticipants().length >= room.capacity) throw new Error("CONFLICT: この部屋は定員に達しています。");
+    const participants = this.loadParticipants();
+    const previous = participants.find((p) => p.token_hash === tokenHash);
+    if (previous) {
+      if (previous.display_name !== displayName) throw new Error("CONFLICT: 前回と同じ表示名で再試行してください。");
+      return { code: room.code, participantId: previous.id, participantToken, role: previous.role, group: previous.group_number };
+    }
+    if (participants.length >= room.capacity) throw new Error("CONFLICT: この部屋は定員に達しています。参加済みなら、入室した端末で「前回の部屋を再開する」を選んでください。");
 
     const participantId = `p_${crypto.randomUUID()}`;
     const joinedAt = nowIso();
-    const usedRoles = new Set(this.loadParticipants().map((participant) => participant.role));
+    const usedRoles = new Set(participants.map((participant) => participant.role));
     const role = room.learningMode === "QUIZ" ? "OBSERVER" : ROLE_ORDER.find((candidate) => !usedRoles.has(candidate)) ?? "OBSERVER";
     const nextRoom = { ...room, version: room.version + 1 };
 
@@ -456,7 +495,7 @@ export class RoomDurableObject extends DurableObject<Env> {
     const events = this.loadAllEvents();
     const reflections = this.loadReflections();
     const explanations = this.loadExplanations();
-    const { latestEvents: _latestEvents, ...roomWithoutEvents } = this.publicRoom(room, participants, [], true);
+    const { latestEvents: _latestEvents, ...roomWithoutEvents } = this.publicRoom(room, participants, [], viewer);
     return { room: roomWithoutEvents, events, reflections, explanations, quizAnswers: this.loadQuizAnswers() };
   }
 
@@ -562,8 +601,8 @@ export class RoomDurableObject extends DurableObject<Env> {
     const independentAnswer = envelope.action?.type === "ANSWER_QUIZ" && room.learningMode === "QUIZ"
       && room.quiz.status === "running" && Number.isInteger(envelope.roomVersion)
       && envelope.roomVersion >= (room.quiz.startedVersion ?? room.version) && envelope.roomVersion <= room.version;
-    if (envelope.roomVersion !== room.version && !independentAnswer) {
-      throw new Error(`CONFLICT: 状態が更新されています。最新版（version ${room.version}）を取得してください。`);
+    if (envelope.roomVersion !== room.version && !independentAnswer && !this.canMerge(room, viewerInput, envelope)) {
+      throw new Error("CONFLICT: 班の操作で画面が変わりました。現在の担当と内容を確認し、必要ならもう一度操作してください。");
     }
 
     const viewer = viewerInput.participantId ? this.refreshParticipantViewer(viewerInput.participantId) : viewerInput;
@@ -577,6 +616,7 @@ export class RoomDurableObject extends DurableObject<Env> {
     let summary: string = action.type;
     let payload: Record<string, JsonValue> = {};
     let extraWrite: (() => void) | undefined;
+    let diagnostic: DiagnosticResult | undefined;
 
     switch (action.type) {
       case "START_QUIZ": {
@@ -630,6 +670,7 @@ export class RoomDurableObject extends DurableObject<Env> {
       case "CHANGE_PHASE": {
         nextRoom.phase = action.phase;
         nextRoom.status = action.phase === "LOBBY" ? "waiting" : action.phase === "REFLECTION" ? "completed" : "active";
+        if (nextRoom.learningMode === "SOLO" && !["DIAGNOSIS", "REFLECTION"].includes(action.phase)) nextRoom.activeFaults = [];
         if (nextRoom.learningMode === "SOLO" && action.phase === "DIAGNOSIS" && nextRoom.activeFaults.length === 0) {
           const faultType = SOLO_FAULT_TYPES[nextRoom.code.charCodeAt(0) % SOLO_FAULT_TYPES.length]!;
           const definition = faultDetails(faultType);
@@ -650,9 +691,15 @@ export class RoomDurableObject extends DurableObject<Env> {
         if (!participant) throw new Error("NOT_FOUND: 参加者が見つかりません。");
         if (!ROLE_DEFINITIONS.some((definition) => definition.id === action.role)) throw new Error("BAD_REQUEST: 未知の役割です。");
         eventType = "ASSIGN_ROLE";
-        summary = `${participant.display_name}さんを${roleDefinition(action.role).shortLabel}担当に変更しました`;
+        const other = action.role === "OBSERVER" ? undefined
+          : this.loadParticipants().find((p) => p.id !== participant.id && p.role === action.role);
+        summary = other
+          ? `${participant.display_name}さんと${other.display_name}さんの担当を入れ替えました`
+          : `${participant.display_name}さんを${roleDefinition(action.role).shortLabel}担当に変更しました`;
         payload = { participantId: participant.id, role: action.role };
+        if (other) Object.assign(payload, { swappedId: other.id, swappedRole: participant.role });
         extraWrite = () => {
+          if (other) this.ctx.storage.sql.exec("UPDATE participants SET role = ? WHERE id = ?", participant.role, other.id);
           this.ctx.storage.sql.exec("UPDATE participants SET role = ? WHERE id = ?", action.role, participant.id);
         };
         break;
@@ -669,6 +716,7 @@ export class RoomDurableObject extends DurableObject<Env> {
       case "CONFIGURE_INTERFACE": {
         const errors = validateInterfaceConfig(action);
         if (errors.length > 0) throw new Error(`BAD_REQUEST: ${errors.join(" ")}`);
+        nextRoom.configured = true;
         nextRoom.interfaceConfig = {
           address: action.address,
           prefix: action.prefix,
@@ -683,6 +731,7 @@ export class RoomDurableObject extends DurableObject<Env> {
       case "ADVANCE_PROTOCOL": {
         const current = protocolStepsForTarget(nextRoom.learningTarget)[nextRoom.protocolIndex];
         if (!current) throw new Error("CONFLICT: 教材ページが表示されるまでの17段階は完了しています。");
+        if (!protocolReady(room)) throw new Error("CONFLICT: 通信を進められません。接続線とIP設定を確認し、障害があれば診断してください。");
         nextRoom.protocolIndex += 1;
         eventType = current.eventType;
         summary = `${current.protocol}: ${current.title}`;
@@ -730,10 +779,12 @@ export class RoomDurableObject extends DurableObject<Env> {
           `diag_${crypto.randomUUID()}`,
           { links: nextRoom.links, interfaceConfig: nextRoom.interfaceConfig, learningTarget: nextRoom.learningTarget },
         );
+        result.attempt = (nextRoom.diagnostics.at(-1)?.attempt ?? 0) + 1;
+        diagnostic = diagnosticView(result, nextRoom, viewer, this.loadParticipants().map(participantFromRow));
         nextRoom.diagnostics = [...nextRoom.diagnostics.slice(-11), result];
         eventType = "RUN_DIAGNOSTIC";
         summary = `${action.tool} を実行: ${result.success ? "成功" : "失敗"}`;
-        payload = { tool: action.tool, target: action.target, success: result.success, diagnosticId: result.id };
+        payload = { tool: action.tool, target: action.target, success: result.success, diagnosticId: result.id, attempt: result.attempt };
         break;
       }
       case "SUBMIT_EXPLANATION": {
@@ -741,6 +792,10 @@ export class RoomDurableObject extends DurableObject<Env> {
         const text = action.text.trim().slice(0, 1000);
         if (text.length < 10) throw new Error("BAD_REQUEST: 説明は10文字以上で入力してください。");
         const submittedAt = nowIso();
+        if (action.phase === "DIAGNOSIS") {
+          if (!room.diagnostics.length) throw new Error("CONFLICT: 先に班でコマンドを実行し、機器の記録を確かめましょう。");
+          nextRoom.reportedBy = [...new Set([...(room.reportedBy ?? []), viewer.participantId])];
+        }
         eventType = "SUBMIT_EXPLANATION";
         summary = `${viewer.displayName}さんが「${phaseDefinition(action.phase).label}」の説明を共有しました`;
         payload = { participantId: viewer.participantId, phase: action.phase };
@@ -763,7 +818,7 @@ export class RoomDurableObject extends DurableObject<Env> {
         const text = action.text.trim().slice(0, 3000);
         if (text.length < 10) throw new Error("BAD_REQUEST: 振り返りは10文字以上で入力してください。");
         const submittedAt = nowIso();
-        eventType = "SUBMIT_EXPLANATION";
+        eventType = "SUBMIT_REFLECTION";
         summary = `${viewer.displayName}さんが振り返りを保存しました`;
         payload = { participantId: viewer.participantId, promptId: action.promptId };
         extraWrite = () => {
@@ -789,8 +844,27 @@ export class RoomDurableObject extends DurableObject<Env> {
       }
     }
 
+    const networkChanged = ["TOGGLE_LINK", "CONFIGURE_INTERFACE", "INJECT_FAULT", "CLEAR_FAULT"].includes(action.type);
+    const reviewing = room.phase === "DIAGNOSIS" && nextRoom.phase === "REFLECTION";
+    if (networkChanged || (!reviewing && nextRoom.phase !== room.phase)) nextRoom.diagnostics = [];
+    if (networkChanged || (nextRoom.phase === "DIAGNOSIS" && room.phase !== "DIAGNOSIS")) {
+      nextRoom.diagnosisRound = nextRoom.version;
+      nextRoom.reportedBy = [];
+    }
     const event = this.commitEvent(nextRoom, eventType, actor, summary, payload, extraWrite);
-    return { event, roomVersion: nextRoom.version };
+    return { event, roomVersion: nextRoom.version, diagnostic };
+  }
+
+  private canMerge(room: StoredRoom, viewer: ViewerContext, { roomVersion, action }: ActionEnvelope): boolean {
+    // Only accept independent work from the same exercise and network conditions.
+    if (room.learningMode === "QUIZ" || roomVersion < 1 || roomVersion >= room.version ||
+        !["SUBMIT_EXPLANATION", "SUBMIT_REFLECTION", "RUN_DIAGNOSTIC"].includes(action.type)) return false;
+    return this.ctx.storage.sql.exec(
+      `SELECT 1 FROM events WHERE room_version > ? AND
+         (type NOT IN ('RUN_DIAGNOSTIC', 'SUBMIT_EXPLANATION', 'SUBMIT_REFLECTION', 'TEACHER_MESSAGE')
+          OR (actor = ? AND type = ?)) LIMIT 1`,
+      roomVersion, viewer.participantId ?? "teacher", action.type,
+    ).toArray().length === 0;
   }
 
   private assertActionAllowed(viewer: ViewerContext, room: StoredRoom, action: ClientAction): void {
@@ -837,26 +911,24 @@ export class RoomDurableObject extends DurableObject<Env> {
       }
       throw new Error("FORBIDDEN: ひとり学習では、現在のステップで案内されている操作を行ってください。");
     }
+    const allowed = (roles: RoleId[]) => canOperate(this.loadParticipants().map(participantFromRow), viewer, roles);
     switch (action.type) {
       case "TOGGLE_LINK":
-        if (room.phase === "TOPOLOGY" && ["ACCESS_POINT", "L2_SWITCH", "ROUTER"].includes(role)) return;
+        if (room.phase === "TOPOLOGY" && allowed(LINK_ROLES)) return;
         break;
       case "CONFIGURE_INTERFACE":
-        if (room.phase === "ADDRESSING" && role === "CLIENT_PC") return;
+        if (room.phase === "ADDRESSING" && allowed(["CLIENT_PC"])) return;
         break;
       case "ADVANCE_PROTOCOL": {
         const current = protocolStepsForTarget(room.learningTarget)[room.protocolIndex];
-        const actorAssigned = current
-          ? this.loadParticipants().some((participant) => participant.role === current.actorRole)
-          : false;
-        if (room.phase === "PROTOCOL" && current && (current.actorRole === role || !actorAssigned)) return;
+        if (room.phase === "PROTOCOL" && current && allowed([current.actorRole])) return;
         break;
       }
       case "RUN_DIAGNOSTIC":
         if (["TOPOLOGY", "ADDRESSING", "PROTOCOL", "DIAGNOSIS"].includes(room.phase)) return;
         break;
       case "SUBMIT_EXPLANATION":
-        if (action.phase === room.phase && ["TOPOLOGY", "ADDRESSING", "PROTOCOL", "DIAGNOSIS"].includes(room.phase)) return;
+        if (action.phase === room.phase && ["ROLES", "TOPOLOGY", "ADDRESSING", "PROTOCOL", "DIAGNOSIS"].includes(room.phase)) return;
         break;
       case "SUBMIT_REFLECTION":
         if (room.phase === "REFLECTION") return;
@@ -1001,8 +1073,9 @@ export class RoomDurableObject extends DurableObject<Env> {
     room: StoredRoom,
     participants: ParticipantPublic[],
     latestEvents: RoomEvent[],
-    includeFaultDetails: boolean,
+    viewer: ViewerContext,
   ): RoomPublicState {
+    const includeFaultDetails = viewer.kind === "teacher";
     return {
       code: room.code,
       title: room.title,
@@ -1019,11 +1092,14 @@ export class RoomDurableObject extends DurableObject<Env> {
       participants,
       devices: devicesForTarget(room.learningTarget),
       links: structuredClone(room.links),
-      interfaceConfig: structuredClone(room.interfaceConfig),
+      interfaceConfig: !includeFaultDetails && room.phase === "DIAGNOSIS" && room.activeFaults.some(f => f.type === "BAD_GATEWAY")
+        ? { ...room.interfaceConfig, gateway: "192.168.10.254" } : structuredClone(room.interfaceConfig),
+      configured: room.configured,
+      diagnosisRound: room.diagnosisRound,
       protocolIndex: room.protocolIndex,
       activeFaults: includeFaultDetails ? structuredClone(room.activeFaults) : [],
       observedSymptoms: room.activeFaults.map((fault) => fault.symptom),
-      diagnostics: structuredClone(room.diagnostics),
+      diagnostics: room.diagnostics.map(result => diagnosticView(result, room, viewer, participants)),
       latestEvents: includeFaultDetails ? latestEvents : latestEvents.map(learnerEvent),
       quiz: structuredClone(room.quiz),
     };
@@ -1037,7 +1113,7 @@ export class RoomDurableObject extends DurableObject<Env> {
     const currentViewer = viewer.participantId ? this.refreshParticipantViewer(viewer.participantId) : viewer;
     const quizScoreboard = viewer.kind === "teacher" ? participants.map((p) => participantScore(p.id, p.displayName, p.group, answers)) : undefined;
     return {
-      room: this.publicRoom(room, participants, this.loadLatestEvents(), viewer.kind === "teacher"),
+      room: this.publicRoom(room, participants, this.loadLatestEvents(), currentViewer),
       viewer: currentViewer,
       myQuizAnswers: answers.filter((a) => a.participantId === viewer.participantId),
       myQuizScore: viewer.participantId ? participantScore(viewer.participantId, currentViewer.displayName, currentViewer.group ?? 0, answers) : undefined,
@@ -1048,7 +1124,13 @@ export class RoomDurableObject extends DurableObject<Env> {
         const selected = answers.filter((a) => a.questionId === q.id);
         return { questionId: q.id, answered: selected.length, correct: selected.filter((a) => a.correct).length, choiceCounts: q.choices.map((_, i) => selected.filter((a) => a.choiceIndex === i).length) };
       }) : undefined,
-      explanations: this.loadExplanations(),
+      explanations: this.loadExplanations().filter(item => {
+        if (item.phase !== "DIAGNOSIS") return true;
+        if (room.phase !== "DIAGNOSIS" && room.phase !== "REFLECTION") return viewer.kind === "teacher";
+        if (room.reportedBy && !room.reportedBy.includes(item.participantId)) return false;
+        return viewer.kind === "teacher" || item.participantId === viewer.participantId
+          || room.reportedBy?.includes(viewer.participantId!);
+      }),
       reflections:
         viewer.kind === "teacher"
           ? allReflections

@@ -61,6 +61,15 @@ export function validateInterfaceConfig(input: {
   return errors;
 }
 
+export function protocolReady(room: {
+  links: TopologyLink[];
+  interfaceConfig: InterfaceConfig;
+  activeFaults: ActiveFault[];
+}): boolean {
+  return room.links.every(link => link.up) && room.activeFaults.length === 0
+    && room.interfaceConfig.gateway === "192.168.10.1" && room.interfaceConfig.dns === "1.1.1.1";
+}
+
 function hasFault(faults: ActiveFault[], type: FaultType): boolean {
   return faults.some((fault) => fault.type === type);
 }
@@ -85,7 +94,7 @@ export function simulateDiagnostic(
   let inference = "確認用の通信は目的地まで届き、返事もPCへ戻りました。この結果から、途中の接続と経路は使えると判断できます。Webページ自体が正常かは、HTTPSの確認結果と分けて考えます。";
 
   const targetIsIp = isValidIpv4(target);
-  const gatewayTarget = target === "192.168.10.1";
+  const gatewayTarget = target === "192.168.10.1" && (tool === "PING" || tool === "TRACEROUTE");
   const needsDns = tool === "NSLOOKUP" || !targetIsIp;
   const downLinks = new Set(environment.links?.filter((link) => !link.up).map((link) => link.id) ?? []);
   const localLinkDown = ["pc-ap", "ap-switch", "switch-router"].find((linkId) => downLinks.has(linkId));
@@ -99,58 +108,73 @@ export function simulateDiagnostic(
   const targetTtl = learningTarget?.dnsTtl ?? 300;
   const pageLabel = learningTarget ? targetPageShortLabel(learningTarget) : "学習指導要領ページ";
 
-  if (localLinkDown) {
+  // One simulated exchange, six observation points. Direct IP probes skip DNS.
+  const wifi = !downLinks.has("pc-ap") && !hasFault(faults, "AP_DOWN");
+  const wired = wifi && !downLinks.has("ap-switch");
+  const router = wired && !downLinks.has("switch-router") && !hasFault(faults, "CABLE_CUT");
+  const wrongGateway = !gatewayTarget && (hasFault(faults, "BAD_GATEWAY") || (config && config.gateway !== "192.168.10.1"));
+  const forwarded = router && !wrongGateway && !gatewayTarget && !hasFault(faults, "ROUTE_MISSING");
+  const outside = forwarded && !externalLinkDown;
+  const dnsReached = outside && needsDns && !dnsLinkDown && (!config || config.dns === "1.1.1.1");
+  const dnsReply = dnsReached && !hasFault(faults, "DNS_DOWN") && target === targetHostname;
+  const webReached = outside && !webLinkDown && (!targetIsIp || target === targetAddress) && tool !== "NSLOOKUP" && (!needsDns || dnsReply);
+
+  if (hasFault(faults, "AP_DOWN")) {
+    success = false;
+    output = ["link: Wi-Fi association failed", "reply: none"];
+    inference = "最初のリンクで失敗しています。無線APの状態を確認します。";
+  } else if (localLinkDown) {
     success = false;
     output = [`link: ${localLinkDown} is down`, "reply: none"];
     inference = "PCから最初の出口であるルータへ届く前に、返事が途切れています。全体図の赤い接続線を探すと、どの2機器の間で止まったかを確認できます。接続を戻した後に同じコマンドを実行し、結果を比べます。";
-  } else if (externalLinkDown && !gatewayTarget) {
+  } else if (hasFault(faults, "CABLE_CUT")) {
     success = false;
-    output = ["hop 1: 192.168.10.1 reachable", "hop 2: uplink is down"];
-    inference = "出口のルータからは返事があるため、PCからルータまでは使えます。次の外部側接続で返事が途切れているため、原因の範囲をルータより先へ絞れます。";
-  } else if (dnsLinkDown && needsDns) {
-    success = false;
-    output = [`query: ${target}`, "server: 1.1.1.1", "result: timed out"];
-    inference = "DNSサーバへ向かう接続で返事が途切れています。次に、WebサーバのIPアドレスを直接指定して返事を比べます。";
-  } else if (webLinkDown && tool !== "NSLOOKUP") {
-    success = false;
-    output = [`DNS: ${targetAddress}`, "last reachable hop: internet", "destination: timed out"];
-    inference = "DNSからIPアドレスの答えは返っているため、名前の確認は完了しています。一方、Webサーバからは返事がないため、原因はDNSではなくWebサーバへ向かう最後の接続側にあります。";
+    output = ["request timed out", "reply: none"];
+    inference = "ルータから返事がありません。無線APとL2スイッチの転送記録を比べます。";
   } else if (config && config.gateway !== "192.168.10.1" && !gatewayTarget) {
     success = false;
     output = [`local LAN: ${config.address}/${config.prefix}`, `gateway ${config.gateway}: no route to host`];
     inference = "PCの出口が実験用ルータと一致していません。ipconfigでデフォルトゲートウェイを確認します。";
-  } else if (config && config.dns !== "1.1.1.1" && needsDns) {
-    success = false;
-    output = [`query: ${target}`, `server: ${config.dns}`, "result: server not found"];
-    inference = "PCに設定されたDNSサーバが、この実験で使うDNSサーバと一致していません。次に、WebサーバのIPアドレスを直接指定した結果と比べます。";
-  } else if (hasFault(faults, "AP_DOWN")) {
-    success = false;
-    output = ["link: Wi-Fi association failed", "reply: none"];
-    inference = "最初のリンクで失敗しています。無線APの状態を確認します。";
-  } else if (hasFault(faults, "CABLE_CUT")) {
-    success = false;
-    output = ["hop 1: 192.168.10.1 reachable", "hop 2: request timed out"];
-    inference = "LAN内は正常で、ルータ上流の共通リンクが最初の失敗地点です。";
   } else if (hasFault(faults, "BAD_GATEWAY") && !gatewayTarget) {
     success = false;
     output = ["local LAN: reachable", "configured gateway: no route to host"];
     inference = "ゲートウェイのIPへ直接pingし、その後ipconfigの出口設定と見比べます。";
-  } else if (hasFault(faults, "DNS_DOWN") && needsDns) {
-    success = false;
-    output = [`query: ${target}`, "server: 1.1.1.1", "result: timed out"];
-    inference = `Webサイト名をIPアドレスへ変換できていません。次にWebサーバのIPアドレス${targetAddress}を直接指定し、通信経路とDNSの問題を分けて調べます。`;
   } else if (hasFault(faults, "ROUTE_MISSING") && !gatewayTarget) {
     success = false;
     output = ["hop 1: 192.168.10.1", "router: no matching route"];
     inference = "ルータまでは届いています。宛先ネットワークに一致する経路がありません。";
+  } else if (externalLinkDown && !gatewayTarget) {
+    success = false;
+    output = ["hop 1: 192.168.10.1 reachable", "hop 2: uplink is down"];
+    inference = "出口のルータからは返事があるため、PCからルータまでは使えます。次の外部側接続で返事が途切れているため、原因の範囲をルータより先へ絞れます。";
+  } else if (config && config.dns !== "1.1.1.1" && needsDns) {
+    success = false;
+    output = [`query: ${target}`, `server: ${config.dns}`, "result: server not found"];
+    inference = "PCに設定されたDNSサーバが、この実験で使うDNSサーバと一致していません。次に、WebサーバのIPアドレスを直接指定した結果と比べます。";
+  } else if (dnsLinkDown && needsDns) {
+    success = false;
+    output = [`query: ${target}`, "server: 1.1.1.1", "result: timed out"];
+    inference = "DNSサーバへ向かう接続で返事が途切れています。次に、WebサーバのIPアドレスを直接指定して返事を比べます。";
+  } else if (needsDns && target !== targetHostname) {
+    success = false;
+    output = ["server: 1.1.1.1", `name: ${target}`, "result: この部屋では未取得"];
+    inference = `この部屋の調査対象は${targetHostname}です。名前を確認しましょう。`;
+  } else if (needsDns && !dnsReply && target === targetHostname) {
+    success = false;
+    output = [`query: ${target}`, "server: 1.1.1.1", "result: timed out"];
+    inference = `Webサイト名をIPアドレスへ変換できていません。次にWebサーバのIPアドレス${targetAddress}を直接指定し、通信経路とDNSの問題を分けて調べます。`;
+  } else if (webLinkDown && tool !== "NSLOOKUP" && (!targetIsIp || target === targetAddress)) {
+    success = false;
+    output = ["last reachable hop: internet", "destination: timed out"];
+    inference = "Webサーバからの返事がありません。名前の問い合わせとIPアドレス宛ての結果を比べます。";
+  } else if (hasFault(faults, "WEB_DOWN") && tool === "HTTPS") {
+    success = false;
+    output = [`IP: ${targetAddress}`, "network: reachable", "application: connection refused"];
+    inference = `WebサーバのIPアドレスまでは届いていますが、${pageLabel}の応答が返りません。Webサーバ側でページを返す機能を確認します。`;
   } else if (hasFault(faults, "CERT_ERROR") && tool === "HTTPS") {
     success = false;
     output = [`TCP: connected to ${targetAddress}:443`, "TLS: certificate name mismatch"];
     inference = "Webサーバとの通信路（TCP）は作れましたが、暗号化を始める前の相手確認（TLS）で止まっています。証明書の名前・期限・発行元を確認します。";
-  } else if (hasFault(faults, "WEB_DOWN") && tool === "HTTPS") {
-    success = false;
-    output = [`DNS: ${targetAddress}`, "network: reachable", "application: connection refused"];
-    inference = `WebサーバのIPアドレスまでは届いていますが、${pageLabel}の応答が返りません。Webサーバ側でページを返す機能を確認します。`;
   } else if (tool === "PING") {
     const replyAddress = gatewayTarget ? "192.168.10.1" : targetIsIp ? target : targetAddress;
     output = [`PING ${target} (${replyAddress})`, `reply from ${replyAddress}: time=${gatewayTarget ? "1" : "18"}ms TTL=${gatewayTarget ? "64" : "61"}`, "1 packets transmitted, 1 received, 0% packet loss"];
@@ -158,23 +182,36 @@ export function simulateDiagnostic(
       ? "PCからデフォルトゲートウェイまでのLAN内経路は正常です。次は外部IPへ範囲を広げます。"
       : "IP通信は目的地まで届いています。ただし、Webサービスや証明書が正常とはまだ判断できません。";
   } else if (tool === "NSLOOKUP") {
-    if (target !== targetHostname) {
-      success = false;
-      output = ["server: 1.1.1.1", `name: ${target}`, "result: この部屋では未取得"];
-      inference = `この部屋の作成時に実DNS問い合わせを行った名前は${targetHostname}です。nslookup ${targetHostname}を実行して、保存された実際の回答を確認します。`;
-    } else {
-      output = ["server: 1.1.1.1", `name: ${target}`, ...(learningTarget?.ipv4Addresses ?? [targetAddress]).map((address) => `address: ${address}`), `TTL: ${targetTtl} seconds`, `resolver: ${learningTarget?.resolver ?? "学習用DNS"}`, `resolved at: ${learningTarget?.resolvedAt ?? "部屋作成時"}`];
-      inference = "部屋の作成時に公開DNSへ実際に問い合わせて得たIPv4アドレスを確認できました。DNSの回答は時間や接続場所によって変わることがあります。次は、得られたIPアドレスへ返事が届くかを確認します。";
-    }
+    output = ["server: 1.1.1.1", `name: ${target}`, ...(learningTarget?.ipv4Addresses ?? [targetAddress]).map((address) => `address: ${address}`), `TTL: ${targetTtl} seconds`, `resolver: ${learningTarget?.resolver ?? "学習用DNS"}`, `resolved at: ${learningTarget?.resolvedAt ?? "部屋作成時"}`];
+    inference = "部屋の作成時に公開DNSへ実際に問い合わせて得たIPv4アドレスを確認できました。DNSの回答は時間や接続場所によって変わることがあります。次は、得られたIPアドレスへ返事が届くかを確認します。";
   } else if (tool === "TRACEROUTE") {
-    output = ["1  192.168.10.1  1 ms", "2  198.18.0.1  8 ms", `3  ${targetAddress}  18 ms`];
-    inference = "1番目、2番目、3番目の経由地点から順に返事があり、Webサーバまで届いています。各行は、途中で返事をしたルータを表します。";
+    output = gatewayTarget ? ["1  192.168.10.1  1 ms"] : ["1  192.168.10.1  1 ms", "2  198.18.0.1  8 ms", `3  ${targetIsIp ? target : targetAddress}  18 ms`];
+    inference = gatewayTarget ? "出口のルータから返事がありました。" : "1番目、2番目、3番目の経由地点から順に返事があり、Webサーバまで届いています。各行は、途中で返事をしたルータを表します。";
   } else {
     output = ["TCP 443: connected", "TLS: certificate valid", "HTTP/2 200 OK"];
     inference = `WebサーバのIPアドレスまで届き、通信路の準備、証明書の確認、${pageLabel}の応答まで成功しました。ページを安全に取得できる状態です。`;
   }
 
-  return { id, tool, target, success, output, inference, createdAt: now, actorId };
+  const observations: DiagnosticResult["observations"] = {
+    CLIENT_PC: success ? (tool === "NSLOOKUP" ? `回答を受信（${targetAddress}）` : tool === "HTTPS" ? "200 OK を受信" : "応答を受信")
+      : !wifi ? "Wi-Fi の接続を確認できず"
+      : dnsReached && hasFault(faults, "DNS_DOWN") ? "名前の問い合わせが時間切れ"
+      : webReached && tool === "HTTPS" ? (hasFault(faults, "WEB_DOWN") ? "接続を拒否された" : "証明書の名前が一致しない")
+      : "目的の応答を確認できず",
+    ACCESS_POINT: wifi ? (wired ? "無線で受信し、有線側に転送" : "無線で受信。有線側の送信を確認できず") : "受信なし",
+    L2_SWITCH: wired ? (router ? "AP側で受信し、ルータ側へ転送" : "AP側で受信。ルータ側の送信を確認できず") : "受信なし",
+    ROUTER: !router ? "受信なし" : gatewayTarget ? "確認用の通信に返信"
+      : wrongGateway ? "外部宛てのパケットは受信なし"
+      : !forwarded ? "LAN側で受信。転送先の候補は0件"
+      : externalLinkDown ? "LAN側で受信。外部側の送信を確認できず" : "LAN側から外部側へ転送",
+    DNS_SERVER: !needsDns ? "問い合わせなし" : !dnsReached ? "受信なし"
+      : dnsReply ? `問い合わせを受信し、${targetAddress} を返信`
+      : hasFault(faults, "DNS_DOWN") ? "問い合わせが到着。応答なし" : "この部屋に回答の記録なし",
+    WEB_SERVER: !webReached ? "受信なし" : tool !== "HTTPS" ? "確認用の通信を受信し、返信"
+      : hasFault(faults, "WEB_DOWN") ? "接続要求が到着。443番で受け付けず"
+      : hasFault(faults, "CERT_ERROR") ? "証明書を送信。GET要求は受信なし" : "GET要求を受信し、200 OK を返信",
+  };
+  return { id, tool, target, success, output, inference, observations, createdAt: now, actorId };
 }
 
 export function faultDetails(type: FaultType) {

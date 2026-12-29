@@ -1,7 +1,14 @@
 import { materializeTargetText } from "./learningTarget";
-import type { DiagnosticTool, InterfaceConfig, LearningTarget, ProtocolStep } from "./types";
+import type { DiagnosticTool, InterfaceConfig, LearningTarget, ProtocolStep, RoomPhase } from "./types";
 
 export type PracticeMilestone = "IPCONFIG" | "ARP" | "PING_GATEWAY" | "NSLOOKUP" | "PING_WEB" | "TRACEROUTE" | "HTTPS";
+
+export const PHASE_PRACTICE_REQUIREMENTS: Partial<Record<RoomPhase, PracticeMilestone[]>> = {
+  TOPOLOGY: ["PING_GATEWAY"],
+  ADDRESSING: ["IPCONFIG", "PING_GATEWAY"],
+  PROTOCOL: ["ARP", "NSLOOKUP", "PING_WEB"],
+  DIAGNOSIS: ["TRACEROUTE", "HTTPS"],
+};
 
 export type ParsedPracticeCommand =
   | { kind: "CLEAR"; raw: string }
@@ -149,12 +156,25 @@ export function localPracticeOutput(command: "IPCONFIG" | "ARP", config: Interfa
   };
 }
 
-const distractorPool = [
-  "届け先を確認せず、すべての差込口へ同じデータを送る。",
-  "送るPCと受け取るWebサーバのIPアドレスを入れ替える。",
-  "暗号化を勝手に解除し、Webページの内容を書き換えて送る。",
-  "届け先を確認せず、受け取ったデータを削除する。",
-  "今の機器では確認できない情報を使い、別の機器の仕事を行う。",
+// The rationale belongs in the feedback, after the learner commits to a choice.
+const decisions: [string, string, string][] = [
+  ["LAN内で出口のIPに対応するMACアドレスを尋ねる", "DNSに出口の機器番号を尋ねる", "WebサーバのMACアドレスをLAN内で尋ねる"],
+  ["問い合わせを有線用のフレームに載せ替える", "自分のMACアドレスを出口のものとして返す", "問い合わせの対象をDNSのIPアドレスに変える"],
+  ["受信した差込口以外の同じLANの各ポートへ送る", "受信した差込口だけに送り返す", "出口のMACアドレスが判明するまで転送を待つ"],
+  ["DNSサーバのIPに向かう経路を選ぶ", "Webサーバの443番に問い合わせる", "送信元のPCに名前の登録内容を尋ねる"],
+  ["名前に対応するAレコードを返す", "ページのHTML本文を返す", "ルータのMACアドレスを返す"],
+  ["PC宛ての応答をLAN側へ転送する", "応答中のWebサーバのIPへ転送する", "問い合わせ先のDNSへ応答を戻す"],
+  ["宛先MACに対応するPC側のポートへ送る", "回答にあるIPを宛先MACとして使う", "受け取ったルータ側のポートへ戻す"],
+  ["Webサーバの443番へSYNを送る", "DNSサーバの53番へSYNを送る", "通信路を作る前にGETを送る"],
+  ["宛先IPで経路を選び、TTLを1減らす", "送信元IPで経路を選び、TTLを1減らす", "宛先IPで経路を選び、TTLを1増やす"],
+  ["SYNに対してSYN/ACKを返す", "SYNに対してページ本文を返す", "DNSに接続開始の通知を返す"],
+  ["証明書と暗号化の条件を送る", "秘密鍵とページ本文を送る", "名前に対応するAレコードだけを送る"],
+  ["証明書の名前や期限、発行元を確認する", "IPアドレスが分かれば相手を信用する", "ページを取得してから証明書を確認する"],
+  ["暗号化した通信路でGETを送る", "DNSにページのパスを送る", "新しい通信路で平文のGETを送る"],
+  ["要求のパスに対応するHTMLを応答に入れる", "要求のパスをDNSに登録する", "ページの代わりにSYN/ACKを返す"],
+  ["宛先IPを見て校内LAN側に転送する", "暗号化されたHTMLを読んで経路を選ぶ", "送信元のWebサーバへ転送する"],
+  ["宛先MACと対応表でポートを選ぶ", "ページのURLでポートを選ぶ", "DNSの登録内容でポートを選ぶ"],
+  ["受信したデータを復元し、ブラウザでHTMLを読む", "DNSの応答をページ本文として表示する", "暗号化されたままのデータをHTMLとして読む"],
 ];
 
 export interface ProtocolDecisionChoice {
@@ -164,10 +184,9 @@ export interface ProtocolDecisionChoice {
 }
 
 export function protocolDecisionChoices(step: ProtocolStep): ProtocolDecisionChoice[] {
-  const wrongA = distractorPool[step.index % distractorPool.length]!;
-  const wrongB = distractorPool[(step.index + 2) % distractorPool.length]!;
+  const [operation, wrongA, wrongB] = decisions[step.index]!;
   const options: ProtocolDecisionChoice[] = [
-    { id: `${step.id}-correct`, label: step.description, correct: true },
+    { id: `${step.id}-correct`, label: operation, correct: true },
     { id: `${step.id}-wrong-a`, label: wrongA, correct: false },
     { id: `${step.id}-wrong-b`, label: wrongB, correct: false },
   ];

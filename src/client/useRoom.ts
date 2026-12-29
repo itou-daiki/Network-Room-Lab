@@ -15,21 +15,29 @@ export function useRoom(session: AppSession) {
   const reconnectTimerRef = useRef<number | null>(null);
   const reconnectAttemptRef = useRef(0);
   const aliveRef = useRef(true);
+  const sequence = useRef(0);
+  const latest = useRef<RoomSnapshot | null>(null);
+  const accept = useCallback((next: RoomSnapshot) => {
+    if (latest.current && latest.current.room.version > next.room.version) return;
+    latest.current = next;
+    setSnapshot(next);
+  }, []);
 
   const refresh = useCallback(async () => {
+    const request = ++sequence.current;
     try {
       const next = await getSnapshot(session.code, session.token);
-      if (aliveRef.current) {
-        setSnapshot((current) => current && current.room.version > next.room.version ? current : next);
+      if (aliveRef.current && request === sequence.current) {
+        accept(next);
         setError(null);
       }
       return next;
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : "部屋の状態を取得できませんでした。";
-      if (aliveRef.current) setError(message);
+      if (aliveRef.current && request === sequence.current) setError(message);
       throw caught;
     }
-  }, [session.code, session.token]);
+  }, [accept, session.code, session.token]);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -51,11 +59,17 @@ export function useRoom(session: AppSession) {
         try {
           const message = JSON.parse(String(event.data)) as SocketServerMessage;
           if (message.type === "SNAPSHOT") {
-            setSnapshot((current) => current && current.room.version > message.snapshot.room.version ? current : message.snapshot);
+            ++sequence.current;
+            accept(message.snapshot);
             setError(null);
           } else if (message.type === "ROOM_UPDATED") {
             void refresh().catch(() => undefined);
           } else if (message.type === "PRESENCE") {
+            // Presence does not increment room.version. Supersede in-flight reads
+            // so a slow snapshot cannot resurrect an offline seat or its permissions.
+            if (latest.current?.room.learningMode === "CLASSROOM") {
+              void refresh().catch(() => undefined);
+            }
             setSnapshot((current) =>
               current
                 ? {
@@ -71,6 +85,8 @@ export function useRoom(session: AppSession) {
                   }
                 : current,
             );
+          } else if (message.type === "PONG" && message.roomVersion > (latest.current?.room.version ?? 0)) {
+            void refresh().catch(() => undefined);
           } else if (message.type === "ERROR") {
             setError(message.message);
           }
@@ -93,7 +109,7 @@ export function useRoom(session: AppSession) {
     const pingTimer = window.setInterval(() => {
       const socket = socketRef.current;
       if (socket?.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ type: "PING", lastEventId: snapshot?.room.latestEvents.at(-1)?.id ?? 0 }));
+        socket.send(JSON.stringify({ type: "PING", lastEventId: latest.current?.room.latestEvents.at(-1)?.id ?? 0 }));
       }
     }, 20_000);
 
@@ -104,7 +120,7 @@ export function useRoom(session: AppSession) {
       socketRef.current?.close(1000, "page changed");
       socketRef.current = null;
     };
-  }, [refresh, session.code, session.token]);
+  }, [accept, refresh, session.code, session.token]);
 
   const performAction = useCallback(
     async (action: ClientAction) => {
@@ -112,7 +128,12 @@ export function useRoom(session: AppSession) {
       setBusy(true);
       setError(null);
       try {
-        const { event } = await postAction(session.code, session.token, { roomVersion: snapshot.room.version, action });
+        const { event, diagnostic } = await postAction(session.code, session.token, { roomVersion: snapshot.room.version, action });
+        // A classmate can fill the entire rolling history before our refresh.
+        if (diagnostic && action.type === "RUN_DIAGNOSTIC") {
+          await refresh().catch(() => undefined);
+          return diagnostic;
+        }
         const next = await refresh();
         if (action.type === "RUN_DIAGNOSTIC") {
           // The rolling history is shared. Its size and last item cannot identify our request.

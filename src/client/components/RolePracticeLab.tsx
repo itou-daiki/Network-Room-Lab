@@ -1,3 +1,4 @@
+import { tabRooms } from "../roomStorage";
 import { useEffect, useMemo, useState } from "react";
 
 import { CORE_ROLE_IDS, ROLE_STAGE_TERM_IDS, rolePracticesForTarget, roleReadingGuidesForTarget, type CoreRoleId, type RolePracticeStage } from "../../shared/rolePractice";
@@ -54,7 +55,10 @@ export function RolePracticeLab({ snapshot, completed, onComplete, act, busy = f
   const practice = practices.find((item) => item.role === activeRole) ?? practices[0]!;
   const role = roleDefinition(practice.role);
   const selected = practice.choices.find((choice) => choice.id === selections[practice.role]);
-  const explanation = explanations[practice.role] ?? "";
+  const savedKey = `network-room-lab:role-note:${snapshot.room.code}:${snapshot.viewer.participantId}:${practice.role}`;
+  const savedNote = snapshot.explanations.find(item => item.phase === "ROLES" &&
+    item.participantId === snapshot.viewer.participantId && item.text.startsWith(`【${role.label}】`));
+  const explanation = explanations[practice.role] ?? savedNote?.text.slice(role.label.length + 2) ?? tabRooms.getItem(savedKey) ?? "";
   const explanationReady = explanation.trim().length >= 10 && explanation.trim() !== practice.sentenceStarter;
   const isComplete = completed.has(practice.role);
   const completedCount = CORE_ROLE_IDS.filter((roleId) => completed.has(roleId)).length;
@@ -67,7 +71,7 @@ export function RolePracticeLab({ snapshot, completed, onComplete, act, busy = f
   const currentStage = !hasIntroduction ? 1 : !hasObserved ? 2 : !hasCorrectDecision ? 3 : !hasReviewedResult ? 4 : 5;
   const currentStageTerms = ROLE_STAGE_TERM_IDS[practice.role][currentStage as RolePracticeStage];
   const currentAction = isComplete
-    ? { title: "この役割は完了しています", detail: allComplete ? "上の緑色のボタンから機器構成へ進みます。" : "上の役割一覧で「いまここ」と表示された次の役割へ進みます。" }
+    ? { title: "この役割は完了しています", detail: !isSolo && !canBrowseRoles ? "チームの説明を読み比べながら、次の段階を待ちましょう。" : allComplete ? "上の緑色のボタンから機器構成へ進みます。" : "上の役割一覧で「いまここ」と表示された次の役割へ進みます。" }
     : currentStage === 1
       ? { title: `まず「${role.label}」の役割と今回のゴールを確認します`, detail: "身近な例と「いま起きたこと」を読み、何を達成する役割なのかをつかみます。専門用語は次の段階で説明します。" }
       : currentStage === 2
@@ -92,6 +96,7 @@ export function RolePracticeLab({ snapshot, completed, onComplete, act, busy = f
     if (!isSolo && snapshot.viewer.kind === "participant") {
       await act({ type: "SUBMIT_EXPLANATION", phase: "ROLES", text: `【${role.label}】${explanation.trim()}` });
     }
+    if (snapshot.viewer.kind === "participant") tabRooms.setItem(savedKey, explanation.trim());
     onComplete(practice.role);
     if (canMoveToNextRole && nextIncompleteRole) setActiveRole(nextIncompleteRole);
   };
@@ -258,7 +263,7 @@ export function RolePracticeLab({ snapshot, completed, onComplete, act, busy = f
             <div className="keyword-helper"><span>使える言葉</span>{practice.explainKeywords.map((keyword) => <button type="button" key={keyword} onClick={() => addKeyword(keyword)}>＋ {keyword}</button>)}</div>
             <label>
               あなたの説明
-              <textarea rows={3} value={explanation} onChange={(event) => setExplanations((current) => ({ ...current, [practice.role]: event.target.value }))} placeholder="上の書き出しを押して、続きを書いてみましょう。" />
+              <textarea rows={3} maxLength={998 - role.label.length} readOnly={isComplete} value={explanation} onChange={(event) => setExplanations((current) => ({ ...current, [practice.role]: event.target.value }))} placeholder="上の書き出しを押して、続きを書いてみましょう。" />
               <small className={explanationReady ? "ready" : ""}>{explanation.trim() === practice.sentenceStarter ? "書き出しの続きに、使える言葉を1つ足してみましょう" : `${explanation.trim().length}文字 / 10文字以上で完了できます`}</small>
             </label>
           </div>

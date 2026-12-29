@@ -16,6 +16,31 @@ const learningTarget: LearningTarget = {
 };
 
 describe("network learning model", () => {
+  it.each([
+    ["AP_DOWN", false, false, false, false],
+    ["CABLE_CUT", false, false, false, false],
+    ["BAD_GATEWAY", true, false, false, false],
+    ["DNS_DOWN", true, false, true, false],
+    ["ROUTE_MISSING", true, false, false, false],
+    ["CERT_ERROR", true, true, true, false],
+    ["WEB_DOWN", true, true, true, false],
+  ] as const)("keeps the 4 probes consistent for %s", (type, lan, dns, direct, web) => {
+    const faults = [{ type, target: "", symptom: "", injectedAt: "" }];
+    const run = (tool: "PING" | "NSLOOKUP" | "HTTPS", target: string) =>
+      simulateDiagnostic(tool, target, faults, "p", "", "id", { learningTarget });
+    const lookup = run("NSLOOKUP", "example.com");
+    const ping = run("PING", learningTarget.primaryIpv4);
+    const page = run("HTTPS", "example.com");
+    expect([run("PING", "192.168.10.1").success, lookup.success, ping.success, page.success]).toEqual([lan, dns, direct, web]);
+    expect(ping.observations?.DNS_SERVER).toBe("問い合わせなし");
+    if (type === "CABLE_CUT") expect(page.observations?.ROUTER).toBe("受信なし");
+    if (type === "DNS_DOWN") {
+      expect(page.observations?.DNS_SERVER).toContain("応答なし");
+      expect(page.observations?.WEB_SERVER).toBe("受信なし");
+      expect(ping.observations?.WEB_SERVER).toContain("返信");
+    }
+  });
+
   it("distinguishes local and remote IPv4 networks", () => {
     expect(isSameSubnet("192.168.10.23", "192.168.10.1", 24)).toBe(true);
     expect(isSameSubnet("192.168.10.23", "203.0.113.80", 24)).toBe(false);

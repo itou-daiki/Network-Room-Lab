@@ -4,6 +4,8 @@
 
 `Network_Room_Lab_設計書_v0.9.docx` をもとに、Cloudflare Workers、Static Assets、SQLite-backed Durable Objects、WebSocket Hibernationを使って実装しています。
 
+[班での進め方・復帰方法・参考にした公開資料](docs/classroom.md)
+
 ## 主な機能
 
 - 6文字の部屋コードによる授業ルーム作成・参加
@@ -69,7 +71,7 @@ pnpm deploy:dry
 
 `pnpm check` はTypeScript、Cloudflareバインディング型、ドメインロジック、Worker／Durable Object統合テストを実行します。`pnpm deploy:dry` は本番用アセットのビルドとWranglerのドライランを行います。
 
-Playwright と Chromium を利用できる環境では、ビルド後に `node test/classroom.browser.cjs` で教員・参加者・ひとり学習の動作を確認できます。ローカルの19041番ポートを使用します。テスト内ではDNS応答を固定し、外部へ問い合わせません。
+Playwright と Chromium を利用できる環境では、ビルド後に `node test/classroom.browser.cjs` で教員・参加者・ひとり学習の動作を確認できます。続けて `node test/lesson.browser.cjs` で役割分担、切断と再入室、17段階の通信、障害の調査と振り返りまで確認します。2人の班に4人が合流した後の再実験と6人の同時提出も含みます。どちらも `BROWSER=webkit` でWebKitに切り替えられます。ローカルの空きポートを使用し、DNS応答を固定してブラウザの外向き通信を遮断します。
 
 ## デプロイ
 
