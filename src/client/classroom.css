@@ -56,7 +56,10 @@ body { color: var(--dit-ink); line-height: 1.55; }
 }
 .entry-form input.code-input { font: 700 1.375rem/1.5 var(--mono); }
 .entry-form label small { font-weight: 400; }
-.entry-form .resume-seat { margin-bottom: 16px; width: 100%; }
+.entry-form .seat-choice { margin: 0 0 8px; color: var(--ink); font-size: .9375rem; line-height: 1.6; }
+.entry-form .seat-choice:focus { background: var(--dit-selected); outline: 2px solid var(--deep); outline-offset: 3px; }
+.entry-form .resume-seat { display: block; margin-bottom: 16px; width: 100%; }
+.entry-form .resume-seat span { display: block; font-size: .875rem; font-weight: 500; }
 .entry-form .privacy-note { text-align: left; margin-top: 12px; }
 .group-toggle { display: flex; align-items: center; gap: 8px; color: var(--deep); min-height: 44px; margin: -8px 0 8px; font-size: .9375rem; font-weight: 700; }
 .entry-form .quiz-group-presets label { margin: 0; }
@@ -140,6 +143,7 @@ body { color: var(--dit-ink); line-height: 1.55; }
 }
 @container (max-width: 354px) {
   .wire-device[data-device=L2_SWITCH] b span { display: none; }
+  .wire-device > span:has(small) { padding-inline: 0; }
 }
 @media(prefers-color-scheme:dark) {
   .wire-device[data-device=DNS_SERVER] b { color: #74e6cb; }
@@ -321,7 +325,7 @@ body { color: var(--dit-ink); line-height: 1.55; }
   .record-pick label { justify-content: space-between; width: 100%; }
   .record-pick select { max-width: 64%; }
   .record-target,.record-pick button { font-size: .875rem; }
-  .record-content dl > div { grid-template-columns: minmax(74px, 25%) 1fr; }
+  .record-content dl > div { grid-template-columns: minmax(82px, 25%) 1fr; }
   .record-content dt { display: block; }
   .record-content dd { text-wrap: balance; padding-right: 0; }
   .record-content dt, .record-content dd { padding: 5px 6px; }

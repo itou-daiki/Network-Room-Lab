@@ -1,5 +1,5 @@
 import { tabRooms } from "../roomStorage";
-import { FormEvent, useState, type KeyboardEvent } from "react";
+import { FormEvent, useRef, useState, type KeyboardEvent } from "react";
 
 import {
   MAX_CLASSROOM_BATCH_SIZE,
@@ -59,6 +59,15 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const previousSeat = previousSessions.find((item) => item.code === roomCode && item.mode === "participant");
+  const seatChoice = useRef<HTMLParagraphElement>(null);
+
+  function chooseSeat(event: KeyboardEvent<HTMLFormElement>) {
+    if (mode !== "join" || !previousSeat || !(event.target instanceof HTMLInputElement)) return;
+    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+    // A corrected code and a typed name do not establish whose seat this is.
+    event.preventDefault();
+    seatChoice.current?.focus();
+  }
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -172,7 +181,7 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
             })}
           </div>
 
-          <form id="entry-panel" onSubmit={submit} className="entry-form" role="tabpanel" aria-labelledby="entry-heading">
+          <form id="entry-panel" onSubmit={submit} onKeyDown={chooseSeat} className="entry-form" role="tabpanel" aria-labelledby="entry-heading">
             {teacher && <div className="teacher-types" role="tablist" aria-label="授業の種類" onKeyDown={navigateTabs}>
               {(["create","quiz"] as const).map(tab => <button key={tab} role="tab" type="button"
                 disabled={busy} aria-selected={tab === mode} tabIndex={tab === mode ? 0 : -1} onClick={() => changeMode(tab)}>
@@ -206,12 +215,6 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
                     inputMode="text"
                     placeholder="A7K9QP"
                     value={roomCode}
-                    onKeyDown={event => {
-                      if (previousSeat && !busy && event.key === "Enter" && !event.nativeEvent.isComposing) {
-                        event.preventDefault();
-                        onEnterRoom(previousSeat);
-                      }
-                    }}
                     onChange={(event) => {
                       const next = normalizeCode(event.target.value);
                       if (next === roomCode) return;
@@ -225,8 +228,13 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
                     required
                   />
                 </label>
-                {previousSeat && <button className="primary-button resume-seat" type="button" disabled={busy}
-                  onClick={() => onEnterRoom(previousSeat)}>{previousSeat.lastActivity || roomCode}　前の担当・記録で再入室</button>}
+                {previousSeat && <>
+                  <p className="seat-choice" ref={seatChoice} tabIndex={-1}>自分の席なら再入室、別の人は新規登録。</p>
+                  <button className="primary-button resume-seat" type="button" disabled={busy}
+                    onClick={() => onEnterRoom(previousSeat)}>
+                    <span>{previousSeat.lastActivity || roomCode}</span>前の担当・記録で再入室
+                  </button>
+                </>}
                 <label>
                   あなたの表示名
                   <input
@@ -237,7 +245,7 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
                     onChange={(event) => setDisplayName(event.target.value)}
                     required
                   />
-                  <small>ニックネームや番号で参加できます。</small>
+                  <small>{previousSeat ? "新規登録でこの端末の再開先が変わります。" : "ニックネームや番号で参加できます。"}</small>
                 </label>
                 <button type="button" className="group-toggle" aria-expanded={chooseGroup} disabled={busy}
                   onClick={() => { setChooseGroup(!chooseGroup); setGroup(0); setError(null); }}>

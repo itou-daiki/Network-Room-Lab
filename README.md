@@ -76,6 +76,7 @@ Playwright と Chromium を利用できる環境では、ビルド後に次の�
 - `node test/classroom.browser.cjs` で教員・参加者・ひとり学習の基本操作を確認します。
 - `node test/lesson.browser.cjs` で役割分担、切断と再入室、17段階の通信、障害診断、振り返り、2人の班に4人が合流した後の再実験と同時提出を確認します。
 - `node test/evidence.browser.cjs` で障害を変更し、代行と復帰、下書きと通信記録の対応、振り返りでの遅れた提出と照合を確認します。
+- `node test/return.browser.cjs` で同じ表示名の2人の担当交代、診断説明の訂正、共有端末での再入室と新規登録を確認します。
 - `node test/transfer.browser.cjs` で一括作成の中断、役割交代、通信のやり直し、名前解決とページ取得の切り分け、CSVの内容を確認します。
 
 ## デプロイ

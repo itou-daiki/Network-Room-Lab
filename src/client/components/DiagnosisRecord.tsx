@@ -50,6 +50,12 @@ export function DiagnosisRecord({
   const { current, choose } = selection;
   const entries = room.diagnostics;
   const latest = entries.at(-1);
+  // Use only the observations released for this attempt. An empty Web
+  // log is expected if the PC never sent a connection request.
+  const missing = current?.inference
+    ? Object.values(current.observations ?? {}).filter(text => text.includes("受信記録なし"))
+    : [];
+  const webNotSent = current?.tool === "HTTPS" && current.observations?.CLIENT_PC?.includes("接続要求は未送信");
   const author = (id: string) => room.participants.find((p) => p.id === id)?.displayName ?? "先生";
   const solo = room.learningMode === "SOLO";
   const canCompare =
@@ -103,9 +109,11 @@ export function DiagnosisRecord({
                     </div>;
                   })}
                 </dl>
-                {current.inference && current.observations &&
-                  Object.values(current.observations).some(text => text.includes("受信記録なし")) &&
-                  <p className="record-caution">受信記録がないときは、直前の転送先と記録漏れの有無も確かめましょう。</p>}
+                {missing.length > 0 && <p className="record-caution">
+                  {webNotSent && missing.length === 1
+                    ? "Webへの接続要求は未送信です。名前の問い合わせと返事はどこまで届きましたか。"
+                    : "受信記録がないときは、直前の転送先と記録漏れの有無も確かめましょう。"}
+                </p>}
                 {current.inference && <details>
                   <summary>この結果の読み方を確認する</summary>
                   <p>{current.inference}</p>

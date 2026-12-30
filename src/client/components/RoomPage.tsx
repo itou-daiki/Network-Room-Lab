@@ -676,8 +676,32 @@ function TeacherPanel({ snapshot, busy, act, session }: SharedPanelProps & { ses
   );
 }
 
+// The classroom roster stays in join order, including disconnected seats.
+// Number the whole roster on a collision, so swapping roles or editing a
+// report never moves a number to another person. Keep the stored names intact.
+function classroomLabels(snapshot: RoomSnapshot | null): RoomSnapshot | null {
+  if (snapshot?.room.learningMode !== "CLASSROOM") return snapshot;
+  const { room, viewer } = snapshot;
+  const names = room.participants.map(p => p.displayName.normalize("NFKC"));
+  if (new Set(names).size === names.length) return snapshot;
+
+  const participants = room.participants.map((p, index) => ({
+    ...p, displayName: `${index + 1}番 ${p.displayName}`,
+  }));
+  const labels = new Map(participants.map(p => [p.id, p.displayName]));
+  return {
+    ...snapshot,
+    room: { ...room, participants },
+    viewer: viewer.participantId ? { ...viewer, displayName: labels.get(viewer.participantId) ?? viewer.displayName } : viewer,
+    explanations: snapshot.explanations.map(item => ({
+      ...item, displayName: labels.get(item.participantId) ?? item.displayName,
+    })),
+  };
+}
+
 export function RoomPage({ session, onLeave }: RoomPageProps) {
-  const { snapshot, connectionStatus, error, busy, act: submit, performAction, dismissError } = useRoom(session);
+  const { snapshot: received, connectionStatus, error, busy, act: submit, performAction, dismissError } = useRoom(session);
+  const snapshot = useMemo(() => classroomLabels(received), [received]);
   // Button actions report failures in the room alert. Forms that need to distinguish
   // a saved submission from a failed one await the original rejecting promise.
   const act = (action: ClientAction) => submit(action).catch(() => undefined);
@@ -747,7 +771,8 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
   };
   const isSolo = snapshot.room.learningMode === "SOLO";
   const lastRole = session.mode === "teacher" ? "先生" : isSolo ? "ひとり学習" : roleDefinition(snapshot.viewer.role ?? "OBSERVER").shortLabel;
-  const activity = [lastRole, phaseDefinition(snapshot.room.phase).label].join(" ・ ");
+  const seat = snapshot.room.participants.findIndex(p => p.id === snapshot.viewer.participantId);
+  const activity = [seat >= 0 && !isSolo ? `${seat + 1}番` : "", lastRole, phaseDefinition(snapshot.room.phase).label].filter(Boolean).join(" ・ ");
   const focusedRolePractice = snapshot.room.phase === "ROLES" && snapshot.viewer.kind !== "teacher";
   const rolePracticeCompleted = isSolo || snapshot.viewer.kind === "teacher"
     ? localRoles

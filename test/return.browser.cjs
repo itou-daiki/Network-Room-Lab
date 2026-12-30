@@ -1,0 +1,102 @@
+// A classroom computer changes hands. An input field must not choose a new or saved seat.
+const assert = require("node:assert/strict");
+const { withLab } = require("./lesson.browser.cjs");
+
+withLab(async ({ open, command, share, shot }) => {
+  const target = "https://fern.example.org/leaf";
+  const host = await open(1280);
+  await host.getByRole("tab", { name: "先生用" }).click();
+  await host.locator("input[type=url]").fill(target);
+  await host.getByLabel("作る部屋数").selectOption("1");
+  await host.locator(".entry-submit").click();
+  const code = await host.locator(".created-room-list b").first().innerText();
+  await host.getByRole("button", { name: /先生として開く/ }).click();
+  await host.locator(".connection-badge.online").waitFor();
+
+  const join = async width => {
+    const p = await open(width);
+    await p.locator(".code-input").fill(code);
+    await p.getByLabel("あなたの表示名").fill("若葉");
+    await p.getByLabel("あなたの表示名").press("Enter");
+    await p.locator(".connection-badge.online").waitFor();
+    return p;
+  };
+  const pc = await join(390);
+  const ap = await join(1280);
+  const seats = host.locator(".role-assignments select");
+  await seats.nth(1).waitFor();
+  await host.locator(".teacher-phase-buttons button").nth(5).click();
+  await host.locator(".fault-controls button").filter({ hasText: "DNSサーバが停止" }).click();
+  await pc.locator(".diagnosis-mission").getByText("ページが開きません").waitFor();
+  await command(pc, "curl " + target);
+  const reports = p => p.locator(".diagnosis-report article");
+  const own = "名前を問い合わせたが返事がなかった。";
+  await share(pc, own);
+  await reports(host).first().waitFor();
+  await ap.locator(".observations dd span").waitFor();
+  assert.equal(await reports(ap).count(), 0);
+  assert.equal(await ap.locator(".observations details").count(), 0);
+  assert.equal(await ap.locator(".record-caution").count(), 0);
+  await share(ap, "無線で受け取り、有線へ転送した。");
+  assert.match(await ap.locator(".record-caution").innerText(), /Web.*未送信.*名前の問い合わせ/);
+  const revision = "IPアドレスが分からず、Webへの要求は送っていない。";
+  await pc.locator(".diagnosis-report textarea").fill(revision);
+  await pc.locator(".share-explanation-button").press("Enter");
+  await reports(host).filter({ hasText: revision }).waitFor();
+  await reports(pc).filter({ hasText: revision }).waitFor();
+  await reports(host).nth(1).waitFor();
+  assert.equal(await reports(host).count(), 2);
+
+  const authors = reports(host).locator("header b");
+  assert.deepEqual((await authors.allTextContents()).sort(), ["1番 若葉", "2番 若葉"]);
+  const checkAuthor = async () => {
+    assert.match(await host.locator(".record-target").innerText(), /1番 若葉/);
+    assert.equal(await reports(host).filter({ hasText: revision }).locator("header b").innerText(), "1番 若葉");
+    assert.equal(await reports(pc).filter({ hasText: revision }).locator("header span").innerText(), "自分");
+  };
+  await checkAuthor();
+  await host.getByLabel("1番 若葉の担当").selectOption("ACCESS_POINT");
+  const assigned = host.locator(".diagnosis-record [data-device=ACCESS_POINT] small");
+  await assigned.filter({ hasText: "1番 若葉" }).waitFor();
+  await checkAuthor();
+  await host.getByLabel("1番 若葉の担当").selectOption("CLIENT_PC");
+  await assigned.filter({ hasText: "2番 若葉" }).waitFor();
+  console.log("PASS distinct authors after revision and role swaps");
+
+  await pc.getByLabel("部屋から退出").click();
+  const input = pc.locator(".code-input");
+  const name = pc.getByLabel("あなたの表示名");
+  await input.fill("ＡＢ２");
+  await name.fill("木の実");
+  await name.press("Enter");
+  await pc.getByRole("alert").waitFor();
+  await input.fill(code);
+  const resume = pc.locator(".resume-seat");
+  await resume.waitFor();
+  await input.press("Enter");
+  assert.equal(await input.isVisible(), true, "correcting a code must not open another learner's reports");
+  assert.equal(await pc.locator(".seat-choice:focus").count(), 1);
+  await name.fill("若葉");
+  await name.press("Enter");
+  assert.equal(await name.isVisible(), true, "entering the same name must not create another seat");
+  assert.equal(await pc.locator(".seat-choice:focus").count(), 1);
+  await shot(pc, "return-choice");
+  await resume.press("Enter");
+  await pc.locator(".diagnosis-report textarea").waitFor();
+  assert.equal(await pc.locator(".diagnosis-report textarea").inputValue(), revision);
+  assert.equal(await seats.count(), 2);
+  console.log("PASS explicit choice after correcting the code, own revision on re-entry");
+  await pc.getByLabel("部屋から退出").click();
+  await input.fill(code);
+  await name.fill("木の実");
+  await pc.getByRole("button", { name: "別の参加者として新しく登録" }).press("Enter");
+  await pc.locator(".connection-badge.online").waitFor();
+  await seats.nth(2).waitFor();
+  assert.equal(await seats.count(), 3);
+  assert.equal(await reports(pc).count(), 0);
+  assert.equal(await pc.locator(".diagnosis-report textarea").inputValue(), "");
+  console.log("PASS explicit new registration starts without classmates' reports or another seat's draft");
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
