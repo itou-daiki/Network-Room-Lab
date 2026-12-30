@@ -19,11 +19,11 @@ export function DeviceIcon({ role }: { role: CoreRoleId }) {
         <path d="M20 21H52M25 18H26M30 18H31"/>
         <path d="m25 26 4 3-4 3m9 0h6" stroke={blue}/>
       </> : role === "ACCESS_POINT" ? <>
-        <path d="M12 40V15M60 40V15" strokeWidth="4"/>
+        <path d="M12 40V15M60 40V15" strokeWidth="4" stroke="var(--dit-blue)"/>
         <path d="M5 40 14 29H58L67 40V49L63 52H9L5 49Z" fill={light}/>
         <rect x="5" y="40" width="62" height="12" rx="3" fill={blue}/>
         <path d="M12 46h2m6 0h2m6 0h2" stroke="white" strokeWidth="3"/>
-        <path d="M21 12Q36 -2 51 12M26 18Q36 9 46 18M31 24Q36 19 41 24" fill="none" strokeWidth="3" stroke={blue}/>
+        <path d="M21 12Q36 -2 51 12M26 18Q36 9 46 18M31 24Q36 19 41 24" fill="none" strokeWidth="3" stroke="var(--dit-blue)"/>
         <circle cx="36" cy="29" r="2" fill={blue}/>
       </> : role === "L2_SWITCH" ? <>
         <path d="m3 29 9-16h48l9 16v18H3Z" fill={light}/>

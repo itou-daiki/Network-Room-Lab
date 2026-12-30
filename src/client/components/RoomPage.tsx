@@ -1,6 +1,7 @@
 import { canOperate, LINK_ROLES } from "../../shared/classroom";
 import { tabRooms } from "../roomStorage";
 import { FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { LabFooter, LabHeader } from "./LabChrome";
 
 import {
   DEVICES,
@@ -55,14 +56,6 @@ function formatTime(value: string): string {
 
 function deviceLabel(id: string): string {
   return DEVICES.find((device) => device.id === id)?.label ?? id;
-}
-
-function Brand() {
-  return (
-    <a className="dit-link" href="https://dit-lab.jp/" target="_blank" rel="noopener noreferrer">
-      <img src="/dit-lab.png" alt="DIT-Lab" />
-    </a>
-  );
 }
 
 function PhaseStepper({ snapshot }: { snapshot: RoomSnapshot }) {
@@ -751,7 +744,17 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
   }, [rolePracticeStorageKey]);
 
   if (!snapshot) {
-    return <div className="loading-screen"><Brand /><div className="loader"><i /><i /><i /></div><p>{error ?? "実験ルームへ接続しています…"}</p>{error && <button className="secondary-button" onClick={() => onLeave()}>トップへ戻る</button>}</div>;
+    return (
+      <div className="room-shell">
+        <LabHeader />
+        <main className="loading-screen">
+          {!error && <div className="loader"><i /><i /><i /></div>}
+          <p role={error ? "alert" : "status"}>{error ?? "実験ルームへ接続しています…"}</p>
+          {error && <button className="secondary-button" onClick={() => onLeave()}>トップへ戻る</button>}
+        </main>
+        <LabFooter />
+      </div>
+    );
   }
 
   if (snapshot.room.learningMode === "QUIZ") {
@@ -826,11 +829,7 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
 
   return (
     <div className="room-shell">
-      <header className="room-header">
-        <div className="room-brand"><Brand /><div>
-          <b>Network Room Lab</b>
-          <h1>{snapshot.room.title}</h1>
-        </div></div>
+      <LabHeader title={snapshot.room.title}>
         <div className="room-heading">
           {isSolo ? <span className="solo-mode-badge">ひとり学習</span> :
             session.mode === "teacher" || phase === "LOBBY" ? roomCode :
@@ -849,7 +848,7 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
           </div>
           <button onClick={() => onLeave(activity)} aria-label="部屋から退出">退出</button>
         </div>
-      </header>
+      </LabHeader>
 
       {(!focusedRolePractice || !isSolo) && <div className="teacher-message-banner"><span>{isSolo ? "学習ガイド" : "先生からの案内"}</span><p>{snapshot.room.teacherMessage}</p></div>}
       <LearningTargetSummary snapshot={snapshot} />
@@ -924,7 +923,7 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
         )}
       </main>
 
-      <footer className="room-footer"><span>Created by Dit-Lab,(Daiki ITO)</span><span>学習用ネットワークシミュレーション <i className={connectionStatus} /></span></footer>
+      <LabFooter><span className="room-footer">学習用ネットワークシミュレーション <i className={connectionStatus} /></span></LabFooter>
     </div>
   );
 }

@@ -1,4 +1,3 @@
-import { localRooms, tabRooms } from "./roomStorage";
 import { useState } from "react";
 
 import { HomePage } from "./components/HomePage";
@@ -18,12 +17,9 @@ export function App() {
     setSession(null);
   };
 
-  return <>
-    {(localRooms.temporary || tabRooms.temporary) && <p role="status">この端末では再読み込み後に部屋へ戻れないことがあります。授業中はこのタブを開いたままにしてください。</p>}
-    {session ? (
+  return session ? (
     <RoomPage session={session} onLeave={leaveRoom} />
   ) : (
     <HomePage onEnterRoom={enterRoom} />
-  )}
-  </>;
+  );
 }

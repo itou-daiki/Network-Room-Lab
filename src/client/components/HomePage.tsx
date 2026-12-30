@@ -1,5 +1,6 @@
 import { tabRooms } from "../roomStorage";
 import { FormEvent, useRef, useState, type KeyboardEvent } from "react";
+import { LabFooter, LabHeader } from "./LabChrome";
 
 import {
   MAX_CLASSROOM_BATCH_SIZE,
@@ -157,18 +158,10 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
   const showingCreatedRooms = mode === "create" && createdRooms.length > 0 && !showCreationForm && !busy;
 
   return (
-    <main className="landing-shell">
-      <header className="landing-nav">
-        <div>
-          <h1>Network Room Lab</h1>
-          <p>機器を分担して、Webページが届くまでを追う</p>
-        </div>
-        <a className="dit-link" href="https://dit-lab.jp/" target="_blank" rel="noopener noreferrer">
-          <img src="/dit-lab.png" alt="DIT-Lab" />
-        </a>
-      </header>
+    <div className="landing-shell">
+      <LabHeader />
 
-      <section className={`entry-layout${showingCreatedRooms ? " has-batch" : ""}`}>
+      <main className={`entry-layout${showingCreatedRooms ? " has-batch" : ""}`}>
         <div>
           <div className="entry-tabs" role="tablist" aria-label="参加方法" onKeyDown={navigateTabs}>
             {(["join", "solo", "create"] as const).map(tab => {
@@ -376,12 +369,9 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
           <h3>次の班に移るとき</h3>
           <p>退出後、このブラウザの「先生用」で別の班を開けます。先生の入室情報はこのブラウザに保存されます。</p>
         </aside> : <DeviceGuide />}
-      </section>
+      </main>
 
-      <footer className="landing-footer">
-        通信実験の開始時にサイト名をDNSに問い合わせ、ページの取得は教材内で再現します。
-        <div>Created by Dit-Lab,(Daiki ITO)</div>
-      </footer>
-    </main>
+      <LabFooter>通信実験の開始時にサイト名をDNSに問い合わせ、ページの取得は教材内で再現します。</LabFooter>
+    </div>
   );
 }

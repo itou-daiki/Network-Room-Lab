@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { LabFooter, LabHeader } from "./LabChrome";
 
 import {
   QUIZ_AREAS,
@@ -52,7 +53,7 @@ function AreaScores({ scores, personal = false }: { scores: QuizAreaScore[]; per
 
 function QuestionExplanation({ question }: { question: QuizQuestion }) {
   return <div className="quiz-explanation">
-    <p><b>正答</b>{question.choices[question.answerIndex]}</p>
+    <p><b>正解</b>{question.choices[question.answerIndex]}</p>
     <p><b>解説</b>{question.explanation}</p>
     <p className="quiz-stumble"><b>生徒がつまずきやすい点</b>{question.stumble}</p>
     {question.sources?.length ? <p className="quiz-sources"><b>参考資料</b>{question.sources.map((url, index) => <a key={url} href={url} target="_blank" rel="noreferrer">資料{index + 1}（別タブ）</a>)}</p> : null}
@@ -115,7 +116,10 @@ function ParticipantQuiz({ snapshot, busy, act }: Pick<QuizRoomProps, "snapshot"
   const answered = score?.answered ?? answers.length;
 
   useEffect(() => {
-    if (snapshot.room.quiz.status !== "idle") document.getElementById("quiz-question-heading")?.focus();
+    if (snapshot.room.quiz.status === "idle") return;
+    const heading = document.getElementById("quiz-question-heading");
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ block: "nearest" });
   }, [questionId, snapshot.room.quiz.status]);
 
   const openQuestion = (id: string | null) => {
@@ -143,7 +147,7 @@ function ParticipantQuiz({ snapshot, busy, act }: Pick<QuizRoomProps, "snapshot"
       <nav id="quiz-area-progress" className={`quiz-area-progress ${QUIZ_AREAS.length > 6 ? "many-areas" : ""} ${showAreaProgress ? "mobile-open" : ""}`} aria-label="領域ごとの回答状況">{QUIZ_AREAS.map((area) => {
         const count = score?.byArea.find((item) => item.area === area.id)?.answered ?? 0;
         const total = questions.filter((question) => question.area === area.id).length;
-        return <div key={area.id} className={question?.area === area.id ? "current" : ""}><span>{area.label}</span><b>{count} / {total}問</b><progress value={count} max={Math.max(1, total)} aria-label={`${area.label}の回答済み問題数`} /></div>;
+        return <div key={area.id} aria-current={question?.area === area.id ? "step" : undefined} className={question?.area === area.id ? "current" : ""}><span>{area.label}</span><b>{count} / {total}問</b><progress value={count} max={Math.max(1, total)} aria-label={`${area.label}の回答済み問題数`} /></div>;
       })}</nav>
       <div className="quiz-study-layout">
         <section className="quiz-question-panel" aria-labelledby="quiz-question-heading">
@@ -156,7 +160,7 @@ function ParticipantQuiz({ snapshot, busy, act }: Pick<QuizRoomProps, "snapshot"
               {question.choices.map((choice, choiceIndex) => <label key={choiceIndex} className={`${(answer?.choiceIndex ?? selection) === choiceIndex ? "selected" : ""} ${answer && question.answerIndex === choiceIndex ? "correct" : ""}`}>
                 <input type="radio" name={`answer-${question.id}`} checked={(answer?.choiceIndex ?? selection) === choiceIndex} onChange={() => setSelection(choiceIndex)} />
                 <span className="quiz-choice-letter">{String.fromCharCode(65 + choiceIndex)}</span><span>{choice}</span>
-                {answer && question.answerIndex === choiceIndex ? <b className="quiz-choice-state">正答</b> : null}
+                {answer && question.answerIndex === choiceIndex ? <b className="quiz-choice-state">正解</b> : null}
                 {answer?.choiceIndex === choiceIndex ? <small className="quiz-choice-state">あなたの回答</small> : null}
               </label>)}
             </fieldset>
@@ -253,12 +257,18 @@ function TeacherQuiz({ snapshot, busy, act, session }: Pick<QuizRoomProps, "snap
 
 export function QuizRoom({ snapshot, connectionStatus, error, busy, act, dismissError, onLeave, session }: QuizRoomProps) {
   return <div className="quiz-shell">
-    <header className="quiz-header"><div><p>Network Room Lab</p><h1>{snapshot.room.title}</h1></div><div className="quiz-room-code"><span>部屋コード</span><strong>{snapshot.room.code}</strong></div><div className="quiz-header-actions"><span className={`quiz-connection ${connectionStatus}`}>{connectionStatus === "online" ? "接続中" : connectionStatus === "connecting" ? "接続を確認中" : "再接続中"}</span><button className="quiz-button secondary" onClick={onLeave}>退出</button></div></header>
+    <LabHeader title={snapshot.room.title}>
+      <div className="quiz-room-code"><span>部屋コード</span><strong>{snapshot.room.code}</strong></div>
+      <div className="quiz-header-actions"><span className={`quiz-connection ${connectionStatus}`}>{connectionStatus === "online" ? "接続中" : connectionStatus === "connecting" ? "接続を確認中" : "再接続中"}</span><button className="quiz-button secondary" onClick={onLeave}>退出</button></div>
+    </LabHeader>
     <main className="quiz-main">
       {connectionStatus !== "online" ? <p className="quiz-notice" role="status">接続を確認しています。保存済みの回答は残っています。送信できない場合は、再接続後に同じ回答を送ってください。</p> : null}
       {error ? <div className="quiz-error" role="alert"><p>{error}</p><button className="quiz-button secondary" onClick={dismissError}>閉じる</button></div> : null}
       {snapshot.viewer.kind === "teacher" ? <TeacherQuiz snapshot={snapshot} busy={busy} act={act} session={session} /> : <ParticipantQuiz key={`${snapshot.viewer.participantId}:${snapshot.room.quiz.startedAt ?? "idle"}`} snapshot={snapshot} busy={busy} act={act} />}
     </main>
-    <footer className="quiz-footer"><small>Created by Dit-Lab,(Daiki ITO)</small><p>表示名・班・回答はサーバーに保存されます。同じブラウザーで再読み込みすると、保存済みの回答を続きから確認できます。</p><p>個人の点数は授業改善のための確認です。班の人数が異なるため、合計点ではなく正答率と回答数を合わせて見ます。</p><small>Created by Dit-Lab,（Daiki ITO）</small></footer>
+    <LabFooter>
+      <p>表示名・班・回答はサーバーに保存されます。同じブラウザーで再読み込みすると、保存済みの回答を続きから確認できます。</p>
+      <p>個人の点数は授業改善のための確認です。班の人数が異なるため、合計点ではなく正答率と回答数を合わせて見ます。</p>
+    </LabFooter>
   </div>;
 }

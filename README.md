@@ -73,6 +73,7 @@ pnpm deploy:dry
 
 Playwright と Chromium を利用できる環境では、ビルド後に次の試験を1本ずつ実行します。`BROWSER=webkit` でWebKitに切り替えられます。ローカルの空きポートを使用し、DNS応答を固定してブラウザの外向き通信を遮断します。
 
+- `node test/theme.browser.cjs` で共通のロゴ・制作リンク・明暗切替、保存制限、授業の再入室と知識確認の選択状態を確認します。
 - `node test/classroom.browser.cjs` で教員・参加者・ひとり学習の基本操作を確認します。
 - `node test/lesson.browser.cjs` で役割分担、切断と再入室、17段階の通信、障害診断、振り返り、2人の班に4人が合流した後の再実験と同時提出を確認します。
 - `node test/evidence.browser.cjs` で障害を変更し、代行と復帰、下書きと通信記録の対応、振り返りでの遅れた提出と照合を確認します。
