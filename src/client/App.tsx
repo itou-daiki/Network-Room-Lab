@@ -13,8 +13,8 @@ export function App() {
     setSession(next);
   };
 
-  const leaveRoom = () => {
-    clearSession();
+  const leaveRoom = (lastActivity?: string) => {
+    clearSession(lastActivity);
     setSession(null);
   };
 

@@ -125,7 +125,7 @@ module.exports = { withLab };
 if (require.main === module) {
   withLab(async ({origin, open, shot, share, tryRole, advance, command, respond}) => {
     const h = await open(1280);
-    await h.getByRole("tab", { name: "通信実験を作成" }).click();
+    await h.getByRole("tab", { name: "先生用" }).click();
     await h.locator("input[type=url]").fill("https://example.com/lesson");
     await h.getByLabel("作る部屋数").selectOption("1");
     await h.locator(".entry-submit").click();

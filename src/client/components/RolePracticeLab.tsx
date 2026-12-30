@@ -2,10 +2,10 @@ import { tabRooms } from "../roomStorage";
 import { useMemo, useState } from "react";
 
 import { CORE_ROLE_IDS, ROLE_STAGE_TERM_IDS, rolePracticesForTarget, roleReadingGuidesForTarget, type CoreRoleId, type RolePracticeStage } from "../../shared/rolePractice";
-import { targetPageShortLabel } from "../../shared/learningTarget";
 import { roleDefinition } from "../../shared/scenario";
 import type { ClientAction, RoomSnapshot } from "../../shared/types";
 import { ContextTerms } from "./Glossary";
+import { DeviceIcon, DeviceRoute } from "./DeviceRoute";
 import { LearningRouteMap } from "./LearningRouteMap";
 
 interface RolePracticeLabProps {
@@ -67,11 +67,9 @@ export function RolePracticeLab({ snapshot, completed, onComplete, act, busy = f
   const currentStageTerms = ROLE_STAGE_TERM_IDS[practice.role][currentStage as RolePracticeStage];
   const currentAction = isComplete
     ? { title: "この役割の説明を見直せます", detail: !isSolo && !canBrowseRoles ? "チームの説明を読み比べながら、次の段階を待ちましょう。" : allComplete ? "上の「機器構成へ進む」から先へ進みます。" : "上の役割一覧で「いまここ」と表示された次の役割へ進みます。" }
-    : currentStage === 1
-      ? { title: `まず「${role.label}」の役割と今回のゴールを確認します`, detail: "身近な例と「いま起きたこと」を読み、何を達成する役割なのかをつかみます。専門用語は次の段階で説明します。" }
-      : currentStage === 2
-        ? { title: `「${practice.observationTitle}」に表示された4項目を確認します`, detail: `${practice.observationPurpose} 項目名、表示内容、そこから分かることを1番から順に読みます。` }
-      : currentStage === 3
+    : currentStage === 2
+      ? { title: `「${practice.observationTitle}」に表示された4項目を確認します`, detail: `${practice.observationPurpose} 項目名、表示内容、そこから分かることを1番から順に読みます。` }
+    : currentStage === 3
       ? selected && !selected.correct
         ? { title: "表示された理由またはヒントを読み、別の答えを選びます", detail: "間違いは減点されません。A・B・Cは何度でも選び直せます。" }
         : { title: "目的を思い出して、A・B・Cから操作を1つ選びます", detail: `解決したいことは「${practice.mission}」です。迷ったときは「ヒントを見る」を押してから選べます。` }
@@ -116,7 +114,9 @@ export function RolePracticeLab({ snapshot, completed, onComplete, act, busy = f
         <span>{isSolo || canBrowseRoles ? `${completedCount} / ${CORE_ROLE_IDS.length} 役割完了` : isComplete ? "担当役割を完了" : "担当役割を学習中"}</span>
       </div>
 
-      <p className="role-order">1〜6は役割を学ぶ順番です。実際の通信の順番は「通信実験」で確かめます。</p>
+      {isSolo || canBrowseRoles
+        ? <p className="role-order">番号は学習する順番です。完了した機器は選び直せます。</p>
+        : <DeviceRoute snapshot={snapshot} active={practice.role} />}
       {allComplete && (
         <div className="role-all-complete" role="status">
           <span>✓</span>
@@ -141,21 +141,11 @@ export function RolePracticeLab({ snapshot, completed, onComplete, act, busy = f
                 disabled={!unlocked}
                 onClick={() => chooseRole(item.role)}
                 style={{ "--role-accent": definition.accent } as React.CSSProperties}
-              ><span>{completed.has(item.role) ? "✓" : index + 1}</span><b>{definition.shortLabel}</b><small>{completed.has(item.role) ? "完了・見直せます" : item.role === firstIncompleteRole ? "いまここ" : "このあと"}</small></button>
+              ><DeviceIcon role={item.role}/><span>{completed.has(item.role) ? "✓" : index + 1}</span><b>{definition.shortLabel}</b><small>{completed.has(item.role) ? "完了・見直せます" : item.role === firstIncompleteRole ? "いまここ" : "このあと"}</small></button>
             );
           })}
         </div>
       )}
-
-      <details className="route-reference">
-        <summary>DNSへの問い合わせとページ取得の経路図</summary>
-        <LearningRouteMap
-          target={target}
-          compact
-          activeNodeId={ROLE_ROUTE_NODE[practice.role]}
-          focus={practice.role === "DNS_SERVER" ? "dns" : practice.role === "WEB_SERVER" ? "web" : practice.role === "ROUTER" ? "gateway" : "all"}
-        />
-      </details>
 
       <div className="role-practice-stage" aria-label={`5段階のうち${currentStage}段階目`}>
         {[
@@ -171,18 +161,24 @@ export function RolePracticeLab({ snapshot, completed, onComplete, act, busy = f
         ))}
       </div>
 
-      <div className="inline-learning-lead" id="role-practice-current" tabIndex={-1} role="status">
-        <span>次にやること</span><div><b>{currentAction.title}</b><p>{currentAction.detail}</p></div>
-      </div>
-
-      {currentStage === 1 && (
-        <div className="role-guided-step">
-          <header><span>1</span><div><small>今回あなたが担当する機器</small><h3>{role.label}</h3><p>{practice.beginnerStory}</p></div></header>
-          <div className="role-goal"><span>{targetPageShortLabel(target)}を見るための、{role.label}の仕事</span><p>{practice.mission}</p></div>
-          <div className="role-analogy"><span aria-hidden="true">例</span><p><b>身近なものに例えると</b>{practice.everydayExample}</p></div>
-          <div className="role-situation"><span>いま起きたこと</span><p>{practice.situation}</p></div>
-          <div className="role-safe-note"><span>✓</span><p><b>ここでは役割と目的だけ分かれば大丈夫です</b>次の段階で、判断に使う情報を1項目ずつ確認します。</p></div>
-          <button type="button" className="primary-button role-main-action" onClick={() => setIntroduced((current) => ({ ...current, [practice.role]: true }))}>役割とゴールを確認した → 情報を見る</button>
+      {currentStage === 1 ? (
+        <div className="role-guided-step role-introduction" id="role-practice-current" tabIndex={-1}>
+          <h3>{role.label}の仕事</h3>
+          <p className="role-task">{practice.mission}</p>
+          <p>{practice.situation}</p>
+          <details>
+            <summary>役割を身近な例で見る</summary>
+            <p>{practice.everydayExample}</p>
+            <p>{practice.beginnerStory}</p>
+          </details>
+          <button type="button" className="primary-button role-main-action"
+            onClick={() => setIntroduced(current => ({ ...current, [practice.role]: true }))}>
+            {role.shortLabel}で見える情報を確認する
+          </button>
+        </div>
+      ) : (
+        <div className="inline-learning-lead" id="role-practice-current" tabIndex={-1} role="status">
+          <span>次にやること</span><div><b>{currentAction.title}</b><p>{currentAction.detail}</p></div>
         </div>
       )}
 
@@ -277,6 +273,16 @@ export function RolePracticeLab({ snapshot, completed, onComplete, act, busy = f
           )}
         </div>
       )}
+
+      <details className="route-reference">
+        <summary>DNSへの問い合わせとページ取得の経路図</summary>
+        <LearningRouteMap
+          target={target}
+          compact
+          activeNodeId={ROLE_ROUTE_NODE[practice.role]}
+          focus={practice.role === "DNS_SERVER" ? "dns" : practice.role === "WEB_SERVER" ? "web" : practice.role === "ROUTER" ? "gateway" : "all"}
+        />
+      </details>
 
       <details className="role-support-details">
         <summary><span>?</span><div><b>実際のPCや機器で、今回見た情報を確かめる方法</b><small>役割の5段階を終えた後、同じ情報が実機のどこに表示されるかを知りたいときに開きます</small></div><em>＋</em></summary>

@@ -152,7 +152,7 @@ export function learningLead(
       return { title: `「${taskLabel(practiceTasks, "HTTPS")}」を押します`, detail: "通信経路を確認した次は、暗号化の準備とWebページの応答まで正常かを調べます。", after: "2つの結果を比べて、原因がありそうな地点を説明します。", targetId: "practice-lab", targetLabel: "Web応答の確認へ", state: "action" };
     }
     if (!hasMyExplanation(snapshot)) {
-      return { title: "最後に返事があった地点と、その次の返事がない地点を書きます", detail: "コマンド実験の右側へ、画面に表示された結果を根拠に10文字以上で説明します。", after: "「振り返り」へ進めるようになります。", targetId: "practice-lab", targetLabel: "説明欄へ", state: "action" };
+      return { title: "最後に返事があった地点と、その次の返事がない地点を書きます", detail: "同じ回の記録を根拠に、10文字以上で説明します。", after: "「振り返り」へ進めるようになります。", targetId: "diagnosis-report", targetLabel: "説明欄へ", state: "action" };
     }
     return { title: "「次のステップへ」を押します", detail: "2つの確認コマンドと説明の保存が完了しました。", after: "学んだことを3つの問いで振り返ります。", targetId: "solo-progress", targetLabel: "次へ進む", state: "complete" };
   }

@@ -1,4 +1,4 @@
-import { KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   PHASE_PRACTICE_REQUIREMENTS,
@@ -13,7 +13,7 @@ import { evidenceLabel } from "./DiagnosisRecord";
 import { ContextTerms } from "./Glossary";
 
 interface PracticeLabProps {
-  report?: ReactNode;
+  onSelectEvidence: (id: string) => void;
   onDiagnostic: (id: string) => void;
   snapshot: RoomSnapshot;
   busy: boolean;
@@ -26,6 +26,7 @@ interface TerminalEntry {
   id: number;
   command?: string;
   evidence?: string;
+  evidenceId?: string;
   lines: string[];
   success?: boolean;
   inference?: string;
@@ -33,14 +34,14 @@ interface TerminalEntry {
 
 const extraProbes: PracticeMilestone[] = ["PING_GATEWAY", "NSLOOKUP", "PING_WEB", "IPCONFIG"];
 
-export function PracticeLab({ report, onDiagnostic, snapshot, busy, act, completed, onComplete }: PracticeLabProps) {
+export function PracticeLab({ onSelectEvidence, onDiagnostic, snapshot, busy, act, completed, onComplete }: PracticeLabProps) {
   const practiceTasks = practiceTasksForTarget(snapshot.room.learningTarget);
   const [input, setInput] = useState("");
   const [prediction, setPrediction] = useState("");
   const [draft, setDraft] = useState<string>();
   const diagnosing = snapshot.room.phase === "DIAGNOSIS";
   const [entries, setEntries] = useState<TerminalEntry[]>([
-    { id: 0, lines: ["学習用のコマンド実行画面です。", "まず左側の課題ボタンを押してください。コマンドは自動で実行されます。"] },
+    { id: 0, lines: ["学習用のコマンド実行画面です。", "課題を選ぶと、ここに結果が表示されます。"] },
   ]);
   const [pending, setPending] = useState<string | null>(null);
   const [commandHistory, setCommandHistory] = useState<string[]>([]);
@@ -120,14 +121,14 @@ export function PracticeLab({ report, onDiagnostic, snapshot, busy, act, complet
       const result = await act({ type: "RUN_DIAGNOSTIC", tool: parsed.tool, target: parsed.target });
       if (!result) throw new Error("実行結果を取得できませんでした。");
       if (diagnosing) onDiagnostic(result.id);
-      appendOutput({ evidence: diagnosing ? evidenceLabel(result) : undefined, lines: result.output, success: result.success, inference: result.inference });
+      appendOutput({ evidenceId: diagnosing ? result.id : undefined, evidence: diagnosing ? evidenceLabel(result) : undefined, lines: result.output, success: result.success, inference: result.inference });
       const target = snapshot.room.learningTarget;
       const expected = parsed.tool === "HTTPS" || parsed.tool === "NSLOOKUP" ? target.hostname
         : parsed.milestone === "PING_GATEWAY" ? "192.168.10.1" : target.primaryIpv4;
       if (parsed.target === expected) onComplete(parsed.milestone);
     } catch (error) {
       appendOutput({
-        lines: [error instanceof Error ? `❌ ${error.message}` : "❌ コマンドを実行できませんでした。"],
+        lines: [error instanceof Error ? error.message : "コマンドを実行できませんでした。"],
         success: false,
         inference: "現在の学習ステップと接続状態を確認して、もう一度試します。",
       });
@@ -174,7 +175,7 @@ export function PracticeLab({ report, onDiagnostic, snapshot, busy, act, complet
         <span>次にやること</span><div><b>{practiceAction.title}</b><p>{practiceAction.detail}</p></div>
       </div>
       {diagnosing && <a className="record-jump" href="#diagnosis-record">機器ごとの通信記録へ ↑</a>}
-      <div className="practice-layout">
+      <div className={`practice-layout${diagnosing ? " with-record" : ""}`}>
         <aside className="practice-tasks" aria-label="実践課題">
           <h3>{diagnosing ? solo ? "最初の2つを試します。残りは必要に応じて選びます。" : "予想を確かめる方法を選びます" : "目的を確認してから、課題ボタンを押します"}</h3>
           {suggestedTasks.map((task) => (
@@ -195,7 +196,9 @@ export function PracticeLab({ report, onDiagnostic, snapshot, busy, act, complet
             {entries.map((entry) => (
               <div className={`terminal-entry ${entry.success === false ? "failure" : entry.success ? "success" : ""}`} key={entry.id}>
                 {entry.command && <code><b>$</b> {entry.command}</code>}
-                {entry.evidence && <b>{entry.evidence}</b>}
+                {entry.evidence && (entry.evidenceId && snapshot.room.diagnostics.some(d => d.id === entry.evidenceId)
+                  ? <a className="terminal-evidence" href="#diagnosis-record" onClick={() => onSelectEvidence(entry.evidenceId!)}>{entry.evidence} の記録へ ↑</a>
+                  : <b>{entry.evidence}（履歴外）</b>)}
                 {entry.lines.length > 0 && <pre>{entry.lines.join("\n")}</pre>}
                 {entry.success !== undefined && <p>
                   <b>{entry.success === false ? "✕ 失敗" : "✓ 成功"}{entry.inference ? "　この結果から分かること" : "　機器ごとの通信記録を確認しましょう"}</b>
@@ -211,7 +214,7 @@ export function PracticeLab({ report, onDiagnostic, snapshot, busy, act, complet
           <label className="terminal-input-line"><span>$</span><input aria-label="コマンドを自分で入力" autoCapitalize="none" autoComplete="off" spellCheck={false} value={input} readOnly={Boolean(pending) || busy} aria-busy={Boolean(pending)} onChange={(event) => setInput(event.target.value)} onKeyDown={onInputKeyDown} placeholder="慣れてきたら、コマンドを自分で入力できます" /><button type="button" disabled={Boolean(pending) || busy || !input.trim()} onClick={() => void execute()}>実行</button></label>
         </div>
 
-        {diagnosing ? report : <aside className="practice-observation">
+        {!diagnosing && <aside className="practice-observation">
           <h3>結果を根拠に、分かったことを書く</h3>
           <label>実行前の予想と比べて分かったこと
             <textarea rows={5} maxLength={1000} value={observation} onChange={event => setDraft(event.target.value)}

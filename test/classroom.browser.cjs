@@ -42,7 +42,21 @@ async function check() {
     const learner = await open(390, "dark");
     await capture(host, "home");
     await capture(learner, "mobile");
-    await learner.locator(".code-input").fill("ABC");
+    await learner.setViewportSize({ width: 320, height: 844 });
+    await learner.locator(".code-input").waitFor();
+    await capture(learner, "compact");
+    for (const page of [learner, host]) {
+      const submit = await page.locator(".entry-submit").boundingBox();
+      assert.ok(submit && submit.y + submit.height <= 844);
+      assert.equal(await page.locator(".quiz-group-selector").count(), 0);
+    }
+    await learner.locator('[data-device="DNS_SERVER"]').press("Enter");
+    assert.match(await learner.locator(".device-reading").innerText(), /IPアドレス/);
+    await learner.getByRole("tab", { name: "授業に参加" }).press("ArrowRight");
+    assert.equal(await learner.getByRole("tab", {selected:true}).innerText(), "ひとりで学ぶ");
+    await learner.getByRole("tab", { name: "ひとりで学ぶ" }).press("Home");
+    await learner.locator(".code-input").fill("ＡＢＣ");
+    assert.equal(await learner.locator(".code-input").inputValue(), "ABC");
     await learner.getByLabel("あなたの表示名").fill("テスト班");
     await learner.locator(".entry-submit").click();
     await learner.getByRole("alert").waitFor();
@@ -51,7 +65,7 @@ async function check() {
     await learner.getByRole("alert").filter({ hasText: /部屋.*(ありません|見つかりません|存在しません)/ }).waitFor();
     await learner.getByRole("tab", { name: "ひとりで学ぶ" }).click();
     assert.equal(await learner.getByRole("alert").count(), 0);
-    await host.getByRole("tab", { name: "通信実験を作成" }).click();
+    await host.getByRole("tab", { name: "先生用" }).click();
     await host.locator("input[type=url]").fill("https://example.com/lesson");
     await host.getByLabel("作る部屋数").selectOption("1");
     await host.locator(".entry-submit").click();
@@ -59,13 +73,21 @@ async function check() {
     await host.getByRole("button", { name: /先生として開く/ }).click();
     await host.locator(".connection-badge.online").waitFor();
     await learner.getByRole("tab", { name: "授業に参加" }).click();
+    // A custom quiz number must never block entry after replacing the room code.
+    await learner.locator(".group-toggle").press("Enter");
+    await learner.locator(".quiz-group-custom input").fill("4");
+    await learner.locator(".quiz-group-error").waitFor();
     await learner.locator(".code-input").fill(code.toLowerCase());
+    assert.equal(await learner.locator(".quiz-group-selector").count(), 0);
     await learner.locator(".entry-submit").click();
     await learner.locator(".connection-badge.online").waitFor();
     await host.locator(".participant").filter({ hasText: "テスト班" }).first().waitFor();
     await host.locator(".teacher-message input").fill("機器を確認しましょう");
     await host.locator(".teacher-message button").click();
     await learner.getByText("機器を確認しましょう", {exact:true}).first().waitFor();
+    await learner.locator(".waiting-room .wire-device").nth(5).waitFor();
+    await capture(learner, "joined-compact");
+    await learner.setViewportSize({ width: 390, height: 860 });
     await capture(host, "teacher");
     await host.setViewportSize({ width: 390, height: 860 });
     await host.locator("#teacher-panel").evaluate((node) => node.scrollIntoView({behavior:"instant"}));
@@ -124,16 +146,20 @@ async function check() {
     await learner.emulateMedia({ colorScheme: "light" });
     await capture(learner, "solo-desktop");
     await host.getByLabel("部屋から退出").click();
-    await host.getByRole("tab", { name: "通信実験を作成" }).click();
+    await host.getByRole("tab", { name: "先生用" }).click();
     assert.equal(await host.locator(".created-room-list b").first().innerText(), code);
     const teacher = await open(1280, "light");
     const student = await open(390, "light");
+    await teacher.getByRole("tab", { name: "先生用" }).click();
     await teacher.getByRole("tab", { name: "知識確認を作成" }).click();
     await teacher.locator(".entry-submit").click();
     const quizCode = await teacher.locator(".quiz-room-code strong").innerText();
     await student.goto(origin + "/?room=" + quizCode);
     assert.equal(await student.locator(".code-input").inputValue(), quizCode);
     await student.getByLabel("あなたの表示名").fill("参加例");
+    await student.locator(".entry-submit").press("Enter");
+    await student.getByRole("alert").filter({ hasText: "班を選んで" }).waitFor();
+    assert.equal(await student.locator(".group-toggle").getAttribute("aria-expanded"), "true");
     await student.locator(".quiz-group-presets label").first().click();
     await student.locator(".entry-submit").click();
     await student.locator(".quiz-connection.online").waitFor();

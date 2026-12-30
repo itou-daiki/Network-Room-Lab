@@ -1,5 +1,5 @@
 import { tabRooms } from "../roomStorage";
-import { FormEvent, useState } from "react";
+import { FormEvent, useState, type KeyboardEvent } from "react";
 
 import {
   MAX_CLASSROOM_BATCH_SIZE,
@@ -12,6 +12,7 @@ import { QUIZ_AREAS, QUIZ_QUESTIONS } from "../../shared/quiz";
 import { createRoom, joinRoom } from "../api";
 import { readSessionHistory, type AppSession } from "../session";
 import { readTeacherBatches, rememberBatch, type CreatedTeacherRoom } from "../teacherRooms";
+import { DeviceGuide } from "./DeviceRoute";
 import { GroupSelector } from "./GroupSelector";
 
 interface HomePageProps {
@@ -20,21 +21,30 @@ interface HomePageProps {
 
 type EntryMode = "join" | "quiz" | "solo" | "create";
 
-const devices = [
-  ["PC", "サイト名を問い合わせ、ページを要求する"],
-  ["無線AP", "無線と有線の間でデータを渡す"],
-  ["L2スイッチ", "宛先の機器につながる差込口へ送る"],
-  ["ルータ", "宛先のIPアドレスを見て経路を選ぶ"],
-  ["DNSサーバ", "サイト名に対応するIPアドレスを返す"],
-  ["Webサーバ", "要求されたページのデータを返す"],
-];
+const normalizeCode = (value: string) =>
+  value.normalize("NFKC").toUpperCase().replace(/[^A-Z2-9]/g, "").slice(0, 6);
+
+function navigateTabs(event: KeyboardEvent<HTMLDivElement>) {
+  const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+  if (!buttons.length) return;
+  const index = buttons.indexOf(event.target as HTMLButtonElement);
+  const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: buttons.length - 1 }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  const button = buttons[(next + buttons.length) % buttons.length];
+  button?.focus();
+  button?.click();
+}
 
 export function HomePage({ onEnterRoom }: HomePageProps) {
   const [mode, setMode] = useState<EntryMode>("join");
   const [previousSessions] = useState(readSessionHistory);
   const [displayName, setDisplayName] = useState("");
-  const [roomCode, setRoomCode] = useState(() => new URLSearchParams(window.location.search).get("room")?.toUpperCase() ?? "");
+  const [roomCode, setRoomCode] = useState(() => normalizeCode(new URLSearchParams(window.location.search).get("room") ?? ""));
   const [group, setGroup] = useState(0);
+  const [chooseGroup, setChooseGroup] = useState(false);
+  const teacher = mode === "quiz" || mode === "create";
+  const changeMode = (mode: EntryMode) => { setMode(mode); setError(null); setCopiedRoom(null); };
   const [quizCapacity, setQuizCapacity] = useState(40);
   const [title, setTitle] = useState("情報ネットワーク演習");
   const [capacity, setCapacity] = useState(6);
@@ -111,7 +121,11 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
         onEnterRoom({ code, token: participant.participantToken, mode: "participant" });
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "部屋へ接続できませんでした。");
+      const reason = caught instanceof Error ? caught.message : "部屋へ接続できませんでした。";
+      if (mode === "join" && reason.includes("班番号")) {
+        setChooseGroup(true);
+        setError("知識確認の部屋です。班を選んで、もう一度参加してください。");
+      } else setError(reason);
     } finally {
       setBusy(false);
     }
@@ -138,36 +152,47 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
       <header className="landing-nav">
         <div>
           <h1>Network Room Lab</h1>
-          <p>通信実験と知識確認（{QUIZ_AREAS.length}領域・{QUIZ_QUESTIONS.length}問）</p>
+          <p>機器を分担して、Webページが届くまでを追う</p>
         </div>
         <a className="dit-link" href="https://dit-lab.jp/" target="_blank" rel="noopener noreferrer">
           <img src="/dit-lab.png" alt="DIT-Lab" />
         </a>
       </header>
 
-      <section className="entry-layout">
+      <section className={`entry-layout${showingCreatedRooms ? " has-batch" : ""}`}>
         <div>
-          <div className="entry-tabs" role="tablist" aria-label="参加方法">
-            {(["join", "solo", "quiz", "create"] as const).map((tab) => (
-              <button
-                type="button"
-                role="tab"
-                key={tab}
-                disabled={busy}
-                aria-selected={mode === tab}
-                onClick={() => { setMode(tab); setError(null); }}
-              >
-                {{ join: "授業に参加", solo: "ひとりで学ぶ", quiz: "知識確認を作成", create: "通信実験を作成" }[tab]}
-              </button>
-            ))}
+          <div className="entry-tabs" role="tablist" aria-label="参加方法" onKeyDown={navigateTabs}>
+            {(["join", "solo", "create"] as const).map(tab => {
+              const selected = tab === "create" ? teacher : mode === tab;
+              return <button type="button" role="tab" key={tab} disabled={busy}
+                aria-selected={selected} tabIndex={selected ? 0 : -1} aria-controls="entry-panel"
+                onClick={() => changeMode(tab === "create" && teacher ? mode : tab)}>
+                {{ join: "授業に参加", solo: "ひとりで学ぶ", create: "先生用" }[tab]}
+              </button>;
+            })}
           </div>
 
-          <form onSubmit={submit} className="entry-form">
-            {previousSessions.length > 0 ? <details className="quiz-resume-rooms"><summary>前回の部屋を再開する</summary><p>同じ記録で再開できます。再び名前を入力して入室すると、別の参加者として登録されます。</p>{previousSessions.map((session) => <button type="button" key={`${session.code}:${session.mode}`} onClick={() => onEnterRoom(session)}><b>{session.code}</b>　{session.mode === "teacher" ? "講師として再開" : "自分の回答から再開"}</button>)}<small>このブラウザーにのみ保存した入室情報を使います。共有端末では他の人に使わせないでください。</small></details> : null}
+          <form id="entry-panel" onSubmit={submit} className="entry-form" role="tabpanel" aria-labelledby="entry-heading">
+            {teacher && <div className="teacher-types" role="tablist" aria-label="授業の種類" onKeyDown={navigateTabs}>
+              {(["create","quiz"] as const).map(tab => <button key={tab} role="tab" type="button"
+                disabled={busy} aria-selected={tab === mode} tabIndex={tab === mode ? 0 : -1} onClick={() => changeMode(tab)}>
+                {tab === "create" ? "通信実験を作成" : "知識確認を作成"}
+              </button>)}
+            </div>}
+            {previousSessions.length > 0 && !showingCreatedRooms && <details className="quiz-resume-rooms">
+              <summary>前回の部屋を再開する</summary>
+              <p>同じ担当と記録で戻れます。共有端末では自分の部屋を選んでください。</p>
+              {previousSessions.map(session => <button type="button" disabled={busy} key={session.code + session.mode}
+                onClick={() => onEnterRoom(session)}>
+                <b>{session.code}</b>
+                <span>{session.lastActivity || (session.mode === "teacher" ? "先生として再開" : "前の担当で再開")}</span>
+                <span aria-hidden="true">→</span>
+              </button>)}
+            </details>}
             <div className="entry-heading">
               <div>
-                <h2>{mode === "join" ? "授業の部屋に入る" : mode === "quiz" ? "全員で使う知識確認の部屋を作る" : mode === "solo" ? "自分のペースで始める" : showingCreatedRooms ? `授業の部屋（${createdRooms.length}部屋）` : "班ごとの部屋を一括で作る"}</h2>
-                <p>{mode === "join" ? "先生から聞いたコードを入力します。再参加のときは前の担当で再入室できます。" : mode === "quiz" ? "講師用です。全員が一つの部屋に入り、参加時に自分の班を選びます。" : mode === "solo" ? "表示したいWebページを自分で選び、ページが表示されるまでの6つの機器の仕事を順番に体験します。" : showingCreatedRooms ? "班ごとに部屋コードを伝えます。先生は一覧から各部屋へ入れます。" : "1回の操作で1〜10部屋を作れます。各部屋は2〜6人の班で利用できます。"}</p>
+                <h2 id="entry-heading">{mode === "join" ? "部屋に入る" : mode === "quiz" ? "全員で使う知識確認" : mode === "solo" ? "ひとりで6つの機器を体験" : showingCreatedRooms ? `作成した部屋（${createdRooms.length}班）` : "班ごとに通信実験の部屋を作る"}</h2>
+                <p>{mode === "join" ? "先生から聞いたコードを入力します。" : mode === "quiz" ? "全員が同じコードで参加し、自分の班を選びます。" : mode === "solo" ? "部屋コードは不要です。PCから順番に操作します。" : showingCreatedRooms ? "班ごとにコードを伝え、確認したい班を開きます。" : "1班につき1部屋。空いている役は班で代行できます。"}</p>
               </div>
             </div>
 
@@ -181,12 +206,27 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
                     inputMode="text"
                     placeholder="A7K9QP"
                     value={roomCode}
-                    onChange={(event) => setRoomCode(event.target.value.normalize("NFKC").toUpperCase().replace(/[^A-Z2-9]/g, "").slice(0, 6))}
+                    onKeyDown={event => {
+                      if (previousSeat && !busy && event.key === "Enter" && !event.nativeEvent.isComposing) {
+                        event.preventDefault();
+                        onEnterRoom(previousSeat);
+                      }
+                    }}
+                    onChange={(event) => {
+                      const next = normalizeCode(event.target.value);
+                      if (next === roomCode) return;
+                      setRoomCode(next);
+                      if (roomCode.length === 6) {
+                        setGroup(0);
+                        setChooseGroup(false);
+                      }
+                      setError(null);
+                    }}
                     required
                   />
                 </label>
-                {previousSeat && <button className="secondary-button resume-seat" type="button" disabled={busy}
-                  onClick={() => onEnterRoom(previousSeat)}>{roomCode} に前の担当・記録で再入室</button>}
+                {previousSeat && <button className="primary-button resume-seat" type="button" disabled={busy}
+                  onClick={() => onEnterRoom(previousSeat)}>{previousSeat.lastActivity || roomCode}　前の担当・記録で再入室</button>}
                 <label>
                   あなたの表示名
                   <input
@@ -197,9 +237,17 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
                     onChange={(event) => setDisplayName(event.target.value)}
                     required
                   />
-                  <small>ニックネームで参加できます。実名は不要です。</small>
+                  <small>ニックネームや番号で参加できます。</small>
                 </label>
-                <GroupSelector label="あなたの班（知識確認のときだけ選択）" value={group} onChange={setGroup} disabled={busy} />
+                <button type="button" className="group-toggle" aria-expanded={chooseGroup} disabled={busy}
+                  onClick={() => { setChooseGroup(!chooseGroup); setGroup(0); setError(null); }}>
+                  <span aria-hidden="true">{chooseGroup ? "−" : "＋"}</span>
+                  {chooseGroup ? "班の指定をやめる" : "知識確認のときだけ班を選ぶ"}
+                </button>
+                {chooseGroup && <>
+                  <GroupSelector value={group} onChange={(n) => { setGroup(n); setError(null); }} disabled={busy} />
+                  <p className="group-info">先生は個人の結果を、参加者は班の集計を見られます。</p>
+                </>}
               </>
             ) : mode === "quiz" ? (
               <>
@@ -212,7 +260,7 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
                 <label>
                   あなたの表示名
                   <input
-                    autoComplete="name"
+                    autoComplete="off"
                     maxLength={32}
                     placeholder="例：やまなし"
                     value={displayName}
@@ -221,7 +269,7 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
                   />
                 </label>
                 <label>
-                  学習のゴールにするWebページのURL
+                  調べるページのURL
                   <input
                     type="url"
                     inputMode="url"
@@ -231,13 +279,8 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
                     onChange={(event) => setTargetUrl(event.target.value)}
                     required
                   />
-                  <small>例として、https:// から始まる、ログインせずに見られるページを選びます。開始時にWebサイト名を実際にDNSへ問い合わせ、返ってきたIPv4アドレスを教材の通信先として使います。</small>
+                  <small>https:// から始まる公開ページを指定します。開始時にサイト名をDNSに問い合わせます。</small>
                 </label>
-                <div className="room-batch-summary solo-target-summary">
-                  <span>今回表示したいページ</span>
-                  <b>{targetUrl || "URLを入力してください"}</b>
-                  <small>ページの内容そのものではなく、このURLへ通信するときの機器の仕事を体験します。</small>
-                </div>
               </>
             ) : showingCreatedRooms ? (
               <section className="created-rooms" aria-label="作成した授業部屋">
@@ -248,10 +291,7 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
                     ))}
                   </select>
                 </label>}
-                <div className="created-rooms-guide" role="status">
-                  <span>✓</span>
-                  <div><b>参加者には6文字の部屋コードだけを伝えます</b><p>先生用の情報は、このブラウザーだけに保存しています。下の「先生として開く」から各班の進み具合を確認できます。</p></div>
-                </div>
+                <p className="created-rooms-target">学習対象　{createdRooms[0]?.learningTarget.url}</p>
                 <div className="created-rooms-actions">
                   <button type="button" className="primary-button" onClick={() => void copyRoomCode("ALL")}>{copiedRoom === "ALL" ? "✓ コピーしました" : "全部屋のコードをまとめてコピー"}</button>
                   <button type="button" className="secondary-button" onClick={() => { setShowCreationForm(true); setError(null); }}>別の部屋を作る</button>
@@ -260,7 +300,7 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
                   {createdRooms.map((room, index) => (
                     <article key={room.code}>
                       <span>{index + 1}班</span>
-                      <div><small>{room.title}</small><b>{room.code}</b><em>生徒は最大 {room.capacity}人</em><small className="created-room-target">学習対象：{room.learningTarget.url}</small><small className="created-room-dns">実DNS結果：{room.learningTarget.hostname} → <strong>{room.learningTarget.ipv4Addresses.join("、")}</strong></small></div>
+                      <div><small>{room.title}</small><b>{room.code}</b><em>最大 {room.capacity}人</em></div>
                       <div className="created-room-buttons">
                         <button type="button" onClick={() => void copyRoomCode(room.code)}>{copiedRoom === room.code ? "✓ コピー済み" : "コードをコピー"}</button>
                         <button type="button" onClick={() => onEnterRoom({ code: room.code, token: room.teacherToken, mode: "teacher" })}>先生として開く →</button>
@@ -268,6 +308,9 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
                     </article>
                   ))}
                 </div>
+                <details className="batch-dns"><summary>作成時のDNS記録</summary>
+                  {createdRooms.map(room => <p key={room.code}>{room.title}　{room.learningTarget.hostname} → {room.learningTarget.ipv4Addresses.join("、")}</p>)}
+                </details>
               </section>
             ) : (
               <>
@@ -282,7 +325,7 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
                   />
                 </label>
                 <label>
-                  学習のゴールにするWebページのURL
+                  調べるページのURL
                   <input
                     type="url"
                     inputMode="url"
@@ -292,46 +335,43 @@ export function HomePage({ onEnterRoom }: HomePageProps) {
                     onChange={(event) => setTargetUrl(event.target.value)}
                     required
                   />
-                  <small>https:// から始まる、ログイン不要で閲覧できるページを指定します。部屋の作成時にホスト名を実際にDNSへ問い合わせ、返ったIPv4アドレスを教材へ反映します。</small>
+                  <small>https:// から始まる公開ページを指定します。作成時にサイト名をDNSに問い合わせます。</small>
                 </label>
-                <label>
-                  作る部屋数
-                  <select value={roomCount} onChange={(event) => setRoomCount(Number(event.target.value))}>
-                    {Array.from({ length: MAX_CLASSROOM_BATCH_SIZE }, (_, index) => index + 1).map((value) => <option key={value} value={value}>{value}部屋</option>)}
-                  </select>
-                  <small>例：10班なら10部屋を選びます。</small>
-                </label>
-                <label>
-                  1部屋に参加できる生徒の上限
-                  <select value={capacity} onChange={(event) => setCapacity(Number(event.target.value))}>
-                    {Array.from({ length: MAX_CLASSROOM_GROUP_SIZE - MIN_CLASSROOM_GROUP_SIZE + 1 }, (_, index) => index + MIN_CLASSROOM_GROUP_SIZE).map((value) => <option key={value} value={value}>最大 {value}人</option>)}
-                  </select>
-                  <small>2〜5人の班では、担当者がいない機器の操作を班全員で行います。</small>
-                </label>
-                <div className="room-batch-summary"><span>作成予定</span><b>{roomCount}部屋 × 1部屋最大{capacity}人</b><small>生徒は全体で最大{roomCount * capacity}人まで参加できます（先生は含みません）</small><small>各部屋の学習対象：{targetUrl || "URLを入力してください"}</small></div>
+                <div className="batch-options">
+                  <label>
+                    作る部屋数
+                    <select value={roomCount} onChange={(event) => setRoomCount(Number(event.target.value))}>
+                      {Array.from({ length: MAX_CLASSROOM_BATCH_SIZE }, (_, index) => index + 1).map((value) => <option key={value} value={value}>{value}部屋</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    1班の人数上限
+                    <select value={capacity} onChange={(event) => setCapacity(Number(event.target.value))}>
+                      {Array.from({ length: MAX_CLASSROOM_GROUP_SIZE - MIN_CLASSROOM_GROUP_SIZE + 1 }, (_, index) => index + MIN_CLASSROOM_GROUP_SIZE).map((value) => <option key={value} value={value}>最大 {value}人</option>)}
+                    </select>
+                  </label>
+                </div>
+                <p className="batch-size dit-numbers">{roomCount}部屋 × 最大{capacity}人 <b>生徒は計{roomCount * capacity}人まで</b></p>
               </>
             )}
 
             {error && <div className="form-error" role="alert">{error}</div>}
-            {!showingCreatedRooms && <button className="primary-button entry-submit" disabled={busy}>
+            {!showingCreatedRooms && <button className={`${mode === "join" && previousSeat ? "secondary-button" : "primary-button"} entry-submit`} disabled={busy}>
               {busy ? mode === "create" ? `${createProgress} / ${roomCount}部屋を作成中…` : mode === "solo" ? "DNSを確認して学習を準備しています…" : "接続しています…" : mode === "join" ? previousSeat ? "別の参加者として新しく登録" : "この部屋に参加する" : mode === "quiz" ? "知識確認の部屋を１つ作る" : mode === "solo" ? "このURLでひとり学習を始める" : `${roomCount}部屋を一括作成する`}
             </button>}
-            <p className="privacy-note">{mode === "create" ? "部屋の有効期限は作成から30日間です。" : mode === "solo" ? "表示名には班名や番号などを使いましょう。" : "表示名・班・回答はサーバーに保存されます。知識確認では講師が個人の結果を確認でき、参加者には班の集計が表示されます。個人情報は入力しないでください。"}</p>
+            <p className="privacy-note">{mode === "create" ? "部屋の有効期限は作成から30日間です。" : mode === "solo" ? "表示名には班名や番号などを使いましょう。" : "表示名・班・回答は保存されます。個人情報は入力しないでください。"}</p>
           </form>
         </div>
-        <aside className="device-guide">
-          <h2>通信を支える6つの機器</h2>
-          <p>PCから、まずDNSサーバにIPアドレスを問い合わせます。次に、そのアドレスを使ってWebサーバにページを要求します。</p>
-          <dl>
-            {devices.map(([device, task]) => (
-              <div key={device}><dt>{device}</dt><dd>{task}</dd></div>
-            ))}
-          </dl>
-        </aside>
+        {showingCreatedRooms ? <aside className="batch-instructions">
+          <h2>班への案内</h2>
+          <p>「授業に参加」で自分の班の6文字のコードと表示名を入力します。通信実験では班番号は不要です。</p>
+          <h3>次の班に移るとき</h3>
+          <p>退出後、このブラウザの「先生用」で別の班を開けます。先生の入室情報はこのブラウザに保存されます。</p>
+        </aside> : <DeviceGuide />}
       </section>
 
       <footer className="landing-footer">
-        通信実験の部屋の作成時にホスト名をDNSへ問い合わせます。Webページ本体の通信は教材内で再現します。
+        通信実験の開始時にサイト名をDNSに問い合わせ、ページの取得は教材内で再現します。
         <div>Created by Dit-Lab,(Daiki ITO)</div>
       </footer>
     </main>

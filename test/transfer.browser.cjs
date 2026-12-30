@@ -37,7 +37,7 @@ withLab(async ({ origin, open, shot, tryRole, command, share, advance, respond }
   console.log("PASS keyboard review, edit, reload and narrow route");
 
   const h = await open(1280);
-  const create = h.getByRole("tab", { name: "通信実験を作成" });
+  const create = h.getByRole("tab", { name: "先生用" });
   const make = async (title, n) => {
     await h.getByLabel("授業名").fill(title);
     await h.locator("input[type=url]").fill(target);
@@ -173,15 +173,34 @@ withLab(async ({ origin, open, shot, tryRole, command, share, advance, respond }
     assert.match(await facts.nth(3).innerText(), name === "dns" ? /DNS宛てのみ/ : /DNS宛てとWeb宛て/);
     if (name === "dns") assert.match(await facts.first().innerText(), /未送信/);
     else assert.match(await facts.last().innerText(), /443番/);
+    assert.equal(await b.locator(".diagnosis-record .wire-device").count(), 6);
+    assert.match(await b.locator(".diagnosis-record .wire-device[data-active=true]").innerText(), /自分/);
+    assert.equal(await b.locator(".diagnosis-record .shared-explanations").count(), 0);
     await shot(b, name, ".diagnosis-record");
     await command(b, "nslookup " + host.toUpperCase());
     assert.match(await facts.nth(4).innerText(), name === "dns" ? /応答なし/ : /返信/);
     await command(b, "ping 93.184.216.34");
     assert.match(await facts.nth(4).innerText(), /問い合わせなし/);
     assert.match(await facts.last().innerText(), /返信/);
+    // Select the HTTPS result from the terminal and check that neither its draft
+    // nor a later result is silently reassigned by a subsequent command.
+    const notes = b.locator(".diagnosis-report textarea");
+    const links = b.locator(".terminal-evidence");
+    await links.first().press("Enter");
+    const selected = b.locator(".diagnosis-record option:checked");
+    assert.match(await selected.innerText(), /第1回.*HTTPS/);
+    await notes.fill("最初のページ要求の記録");
+    await command(b, "nslookup " + host);
+    assert.match(await selected.innerText(), /第1回.*HTTPS/);
+    await links.last().press("Enter");
+    assert.match(await selected.innerText(), /第4回.*NSLOOKUP/);
+    assert.equal(await notes.inputValue(), "");
+    await links.first().press("Enter");
+    assert.equal(await notes.inputValue(), "最初のページ要求の記録");
     await h.locator(".clear-faults").click();
     await b.locator(".diagnosis-record select").waitFor({state:"detached"});
   }
+  assert.equal(await b.locator(".terminal-evidence").count(), 0);
   await command(a, "ping 192.0.2.57");
   assert.match(await a.locator(".terminal-entry pre").last().innerText(), /対象外/);
   await shot(a, "unknown", ".terminal-entry:last-child");

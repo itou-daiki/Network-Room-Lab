@@ -41,20 +41,25 @@ export function DiagnosisReport({ snapshot, selection, busy, act }: Props) {
     }
   }
 
+  const ordered = [...reports].sort((a, b) =>
+    Number(b.evidence?.id === current?.id) - Number(a.evidence?.id === current?.id));
+
   return (
-    <aside id="diagnosis-report" className="practice-observation diagnosis-report">
+    <aside id="diagnosis-report" tabIndex={-1} className={`practice-observation diagnosis-report${unchanged ? " reported" : ""}`}>
       {!teacher && (
         <>
-          <h3>どの区間を調べますか</h3>
+          <h3>{unchanged ? "提出した説明を見直す" : "どの区間を調べますか"}</h3>
           {current ? (
             <>
               <a className="evidence-label" href="#diagnosis-record">
                 {evidenceLabel(current)}　{current.target} ↑
               </a>
+              {!mine && !solo && <p>同じ回の観察を持ち寄りましょう。説明を保存すると、全役の記録と班の説明が開きます。</p>}
+              {mine && !saved && <p className="report-update">保存すると、{mine.evidence ? `第${mine.evidence.attempt}回` : "前回"}の説明を置き換えます。</p>}
               <label>
-                その根拠と、まだ断定できないこと
+                根拠と、まだ断定できないこと
                 <textarea
-                  rows={4}
+                  rows={3}
                   maxLength={1000}
                   readOnly={busy}
                   value={text}
@@ -93,7 +98,7 @@ export function DiagnosisReport({ snapshot, selection, busy, act }: Props) {
           </div>
           {!reports.length && <p className="shared-explanations-empty">まだ提出はありません。</p>}
           <div className="shared-explanation-list">
-            {reports.map((item) => {
+            {ordered.map((item) => {
               const evidence = item.evidence;
               const available = evidence && room.diagnostics.some((d) => d.id === evidence.id);
               return (
@@ -101,8 +106,14 @@ export function DiagnosisReport({ snapshot, selection, busy, act }: Props) {
                   <header>
                     <b>{item.displayName}</b>
                     {item === mine && <span>自分</span>}
+                    {evidence && evidence.id !== current?.id && <small>別の通信</small>}
+                    {evidence && evidence.id === current?.id && (
+                      <a className="evidence-label same-probe" href="#diagnosis-record" onClick={() => choose(evidence.id)}>
+                        第{evidence.attempt}回　{evidence.tool}
+                      </a>
+                    )}
                   </header>
-                  {evidence &&
+                  {evidence && evidence.id !== current?.id &&
                     (available ? (
                       <a className="evidence-label" href="#diagnosis-record" onClick={() => choose(evidence.id)}>
                         {evidenceLabel(evidence)}　{evidence.target} の記録へ

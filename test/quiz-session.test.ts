@@ -16,6 +16,16 @@ describe("classroom session restoration", () => {
     values = new Map();
     useTab(new Map());
   });
+  it("keeps the previous activity with the seat, without including it in the address", () => {
+    saveSession({ code: "ABC234", token: "seat", mode: "participant" });
+    clearSession("L2 · 障害診断");
+    expect(readSessionHistory()[0]?.lastActivity).toBe("L2 · 障害診断");
+    saveSession({ code: "ABC234", token: "faculty", mode: "teacher" });
+    clearSession("先生 · 通信実験");
+    expect(readSessionHistory().map(s => s.lastActivity)).toEqual(["先生 · 通信実験", "L2 · 障害診断"]);
+    expect(window.location.href).not.toContain("L2");
+  });
+
   afterEach(() => vi.unstubAllGlobals());
   it("keeps teacher and participant access available after leaving", () => {
     saveSession({ code: "ABC234", token: "teacher-private", mode: "teacher" });

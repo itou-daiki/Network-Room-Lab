@@ -30,6 +30,7 @@ import { downloadRoomExport } from "../api";
 import type { AppSession } from "../session";
 import { useRoom } from "../useRoom";
 import { ContextTerms, GlossaryPanel } from "./Glossary";
+import { DeviceIcon, DeviceRoute } from "./DeviceRoute";
 import { DiagnosisReport } from "./DiagnosisReport";
 import { DiagnosisRecord, useDiagnosisSelection } from "./DiagnosisRecord";
 import { LearningRouteMap } from "./LearningRouteMap";
@@ -39,7 +40,7 @@ import { QuizRoom } from "./QuizRoom";
 
 interface RoomPageProps {
   session: AppSession;
-  onLeave: () => void;
+  onLeave: (lastActivity?: string) => void;
 }
 
 interface SharedPanelProps {
@@ -202,7 +203,7 @@ function DeviceNode({
       data-device={id}
     >
       <span className="device-status" />
-      <div className="device-glyph" aria-hidden="true">{id === "internet" ? "◎" : definition?.shortLabel ?? "NET"}</div>
+      {role && role !== "OBSERVER" ? <DeviceIcon role={role} /> : <div className="device-glyph" aria-hidden="true">◎</div>}
       <b>{label}</b>
       <small>{id === "router" ? `PCの出口（デフォルトゲートウェイ）${address ? ` / ルータのLAN側IP ${address}` : ""}` : address ?? definition?.observes[0] ?? "複数経路"}</small>
       {active && <em>いま処理中</em>}
@@ -527,7 +528,7 @@ function MissionPanel({ snapshot, busy, act }: SharedPanelProps) {
   let content: React.ReactNode;
 
   if (snapshot.room.phase === "LOBBY") {
-    content = <div className="lobby-mission"><div className="radar" aria-hidden="true"><i /><i /><i /></div><h3>チームがそろうのを待っています</h3><p>先生から聞いた部屋コード <b>{snapshot.room.code}</b> を使います。途中からでも参加できます。</p><span>{snapshot.room.participants.filter(p => p.connectionState === "online").length} 人接続中 / {snapshot.room.participants.length} 人登録 / 定員 {snapshot.room.capacity} 人</span></div>;
+    content = <div className="waiting-room"><DeviceRoute snapshot={snapshot} active={snapshot.viewer.role !== "OBSERVER" ? snapshot.viewer.role : undefined} /><h3>班の担当</h3><p>空いている機器は班で担当します。あとから参加した人にも役割が割り当てられます。</p><span>{snapshot.room.participants.filter(p => p.connectionState === "online").length} 人接続中 / {snapshot.room.participants.length} 人登録 / 定員 {snapshot.room.capacity} 人</span></div>;
   } else if (snapshot.room.phase === "ROLES") {
     content = snapshot.room.learningMode === "SOLO" ? (
       <div className="solo-role-overview">
@@ -652,7 +653,7 @@ function TeacherPanel({ snapshot, busy, act, session }: SharedPanelProps & { ses
       <div className="teacher-grid">
         <div>
           <h3>学習段階</h3>
-          <div className="teacher-phase-buttons">{PHASE_DEFINITIONS.map((phase) => <button type="button" key={phase.id} className={snapshot.room.phase === phase.id ? "active" : ""} disabled={busy} onClick={() => void act({ type: "CHANGE_PHASE", phase: phase.id })}><span>{phase.index}</span>{phase.shortLabel}</button>)}</div>
+          <div className="teacher-phase-buttons">{PHASE_DEFINITIONS.map((phase) => <button type="button" aria-current={snapshot.room.phase === phase.id ? "step" : undefined} key={phase.id} className={snapshot.room.phase === phase.id ? "active" : ""} disabled={busy} onClick={() => void act({ type: "CHANGE_PHASE", phase: phase.id })}><span>{phase.index}</span>{phase.shortLabel}</button>)}</div>
           {snapshot.room.phase === "PROTOCOL" && snapshot.room.protocolIndex > 0 && snapshot.room.protocolIndex < 17 && (
             <button className="secondary-button replay-protocol" type="button" disabled={busy}
               onClick={() => void act({ type: "RESET_PROTOCOL" })}>通信実験だけを第1段階に戻す</button>
@@ -667,7 +668,7 @@ function TeacherPanel({ snapshot, busy, act, session }: SharedPanelProps & { ses
         </div>
         <div>
           <h3>学習用の障害を起こす</h3>
-          <div className="fault-controls">{FAULT_DEFINITIONS.map((fault) => { const active = snapshot.room.activeFaults.some((item) => item.type === fault.type); return <button key={fault.type} type="button" className={active ? "active" : ""} disabled={busy} title={fault.hint} onClick={() => void act(active ? { type: "CLEAR_FAULT", faultType: fault.type } : { type: "INJECT_FAULT", faultType: fault.type })}><span>{active ? "×" : "+"}</span>{fault.label}</button>; })}</div>
+          <div className="fault-controls">{FAULT_DEFINITIONS.map((fault) => { const active = snapshot.room.activeFaults.some((item) => item.type === fault.type); return <button key={fault.type} type="button" className={active ? "active" : ""} aria-pressed={active} disabled={busy} title={fault.hint} onClick={() => void act(active ? { type: "CLEAR_FAULT", faultType: fault.type } : { type: "INJECT_FAULT", faultType: fault.type })}><span>{active ? "×" : "+"}</span>{fault.label}</button>; })}</div>
           {snapshot.room.activeFaults.length > 0 && <button className="clear-faults" disabled={busy} onClick={() => void act({ type: "CLEAR_FAULT" })}>すべて修復</button>}
         </div>
       </div>
@@ -697,7 +698,7 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
     const changed = previousTask.current && previousTask.current !== task;
     previousTask.current = task;
     if (!changed || session.mode === "teacher") return;
-    const id = phase === "ROLES" ? "role-practice-current" : phase === "PROTOCOL" ? "mission-panel" : "learning-coach";
+    const id = phase === "ROLES" ? "role-practice-lab" : phase === "PROTOCOL" ? "mission-panel" : "learning-coach";
     const section = document.getElementById(id);
     section?.focus({preventScroll: true});
     section?.scrollIntoView({block: "start", behavior: "instant"});
@@ -726,11 +727,11 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
   }, [rolePracticeStorageKey]);
 
   if (!snapshot) {
-    return <div className="loading-screen"><Brand /><div className="loader"><i /><i /><i /></div><p>{error ?? "実験ルームへ接続しています…"}</p>{error && <button className="secondary-button" onClick={onLeave}>トップへ戻る</button>}</div>;
+    return <div className="loading-screen"><Brand /><div className="loader"><i /><i /><i /></div><p>{error ?? "実験ルームへ接続しています…"}</p>{error && <button className="secondary-button" onClick={() => onLeave()}>トップへ戻る</button>}</div>;
   }
 
   if (snapshot.room.learningMode === "QUIZ") {
-    return <QuizRoom snapshot={snapshot} connectionStatus={connectionStatus} error={error} busy={busy} act={submit} dismissError={dismissError} onLeave={onLeave} session={session} />;
+    return <QuizRoom snapshot={snapshot} connectionStatus={connectionStatus} error={error} busy={busy} act={submit} dismissError={dismissError} onLeave={() => onLeave(session.mode === "teacher" ? "先生・知識確認" : "知識確認・自分の回答")} session={session} />;
   }
 
   const copyCode = async () => {
@@ -745,6 +746,8 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
     window.setTimeout(() => setCopied(false), 1500);
   };
   const isSolo = snapshot.room.learningMode === "SOLO";
+  const lastRole = session.mode === "teacher" ? "先生" : isSolo ? "ひとり学習" : roleDefinition(snapshot.viewer.role ?? "OBSERVER").shortLabel;
+  const activity = [lastRole, phaseDefinition(snapshot.room.phase).label].join(" ・ ");
   const focusedRolePractice = snapshot.room.phase === "ROLES" && snapshot.viewer.kind !== "teacher";
   const rolePracticeCompleted = isSolo || snapshot.viewer.kind === "teacher"
     ? localRoles
@@ -759,7 +762,7 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
   );
   const record = (investigating || reviewing) && (
     <DiagnosisRecord snapshot={snapshot} selection={selection}>
-      {reviewing && report}
+      {report}
     </DiagnosisRecord>
   );
   const showPractice = Boolean(PHASE_PRACTICE_REQUIREMENTS[snapshot.room.phase]);
@@ -790,18 +793,43 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
     return next;
   });
 
+  const roomCode = (
+    <button className="room-code dit-numbers" onClick={() => void copyCode()}>
+      <span>部屋コード</span><b>{snapshot.room.code}</b><em>{copied ? "コピー済み" : "コピー"}</em>
+    </button>
+  );
+
   return (
     <div className="room-shell">
       <header className="room-header">
-        <Brand />
-        <div className="room-heading"><div><small>{snapshot.viewer.kind === "teacher" ? "先生用の授業画面" : isSolo ? "自分のペースで学習" : "チームで学習"}</small><h1>{snapshot.room.title}</h1></div>{isSolo ? <span className="solo-mode-badge">ひとり学習</span> : <button className="room-code" onClick={() => void copyCode()}><span>部屋コード</span><b>{snapshot.room.code}</b><em>{copied ? "コピー済み" : "コピー"}</em></button>}</div>
-        <div className="room-user"><span className={`connection-badge ${connectionStatus}`}><i />{connectionStatus === "online" ? "同期中" : connectionStatus === "connecting" ? "接続中" : "再接続中"}</span><div><b>{snapshot.viewer.displayName}</b><small>{snapshot.viewer.kind === "teacher" ? "担当教員" : isSolo ? "ひとり学習者" : roleDefinition(snapshot.viewer.role ?? "OBSERVER").label}</small></div><button onClick={onLeave} aria-label="部屋から退出">退出</button></div>
+        <div className="room-brand"><Brand /><div>
+          <b>Network Room Lab</b>
+          <h1>{snapshot.room.title}</h1>
+        </div></div>
+        <div className="room-heading">
+          {isSolo ? <span className="solo-mode-badge">ひとり学習</span> :
+            session.mode === "teacher" || phase === "LOBBY" ? roomCode :
+            <details className="room-info">
+              <summary>部屋情報</summary>
+              <div>
+                <strong>{snapshot.viewer.displayName} ・ {lastRole}</strong>
+                {roomCode}
+              </div>
+            </details>}
+        </div>
+        <div className="room-user">
+          <span className={`connection-badge ${connectionStatus}`}><i />{connectionStatus === "online" ? "同期中" : connectionStatus === "connecting" ? "接続中" : "再接続中"}</span>
+          <div><b>{snapshot.viewer.displayName}</b>
+            {session.mode !== "teacher" && <small>{isSolo ? "ひとり学習者" : roleDefinition(snapshot.viewer.role ?? "OBSERVER").label}</small>}
+          </div>
+          <button onClick={() => onLeave(activity)} aria-label="部屋から退出">退出</button>
+        </div>
       </header>
 
       {(!focusedRolePractice || !isSolo) && <div className="teacher-message-banner"><span>{isSolo ? "学習ガイド" : "先生からの案内"}</span><p>{snapshot.room.teacherMessage}</p></div>}
       <LearningTargetSummary snapshot={snapshot} />
       <PhaseStepper snapshot={snapshot} />
-      <LearningCoach lead={nextAction} />
+      {!focusedRolePractice && <LearningCoach lead={nextAction} />}
       {snapshot.viewer.kind === "teacher" && <TeacherPanel snapshot={snapshot} busy={busy} act={act} session={session} />}
       {!investigating && !reviewing && phase !== "ROLES" && phase !== "LOBBY" &&
         <details className="route-reference" key={phase}>
@@ -812,7 +840,7 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
       {copyError && <div className="room-error" role="alert">コピーできませんでした。部屋コードは {snapshot.room.code} です。<button onClick={() => setCopyError(false)}>閉じる</button></div>}
       {error && <div className="room-error" role="alert"><span>!</span>{error}<button onClick={dismissError}>閉じる</button></div>}
 
-      <main className={`room-grid ${focusedRolePractice ? "focused-learning" : focusedSoloPhase ? "guided-learning" : investigating || reviewing ? "investigating" : ""}`}>
+      <main className={`room-grid ${phase === "LOBBY" ? "arriving" : ""} ${investigating || reviewing ? "has-records" : ""} ${focusedRolePractice ? "focused-learning" : focusedSoloPhase ? "guided-learning" : investigating || reviewing ? "investigating" : ""}`}>
         {focusedRolePractice ? (
           <>
             <RolePracticeLab
@@ -837,7 +865,7 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
             <MissionPanel snapshot={snapshot} busy={busy} act={act} />
             {record}
             {snapshot.room.phase === "TOPOLOGY" && <TopologyPanel snapshot={snapshot} busy={busy} act={act} />}
-            {showPractice && <PracticeLab report={report} onDiagnostic={selection.onResult} key={exercise} snapshot={snapshot} busy={busy} act={performAction} completed={practiceCompleted} onComplete={completePractice} />}
+            {showPractice && <PracticeLab onSelectEvidence={selection.choose} onDiagnostic={selection.onResult} key={exercise} snapshot={snapshot} busy={busy} act={performAction} completed={practiceCompleted} onComplete={completePractice} />}
             <details className="learning-support-drawer">
               <summary><span>＋</span><div><b>いまの操作を別の資料でも確認する</b><small>通信の全体図、データの中身、これまでの操作、用語説明を見直せます</small></div></summary>
               <div className="room-support-grid">
@@ -857,7 +885,7 @@ export function RoomPage({ session, onLeave }: RoomPageProps) {
             <MissionPanel snapshot={snapshot} busy={busy} act={act} />
             {record}
             {snapshot.room.phase === "ROLES" && <RolePracticeLab snapshot={snapshot} completed={rolePracticeCompleted} onComplete={completeRolePractice} act={submit} busy={busy} />}
-            {showPractice && <PracticeLab report={report} onDiagnostic={selection.onResult} key={exercise}
+            {showPractice && <PracticeLab onSelectEvidence={selection.choose} onDiagnostic={selection.onResult} key={exercise}
               snapshot={snapshot}
               busy={busy}
               act={performAction}

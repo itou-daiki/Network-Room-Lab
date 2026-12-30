@@ -2,6 +2,7 @@ import { localRooms, tabRooms } from "./roomStorage";
 export interface AppSession {
   code: string;
   token: string;
+  lastActivity?: string;
   mode: "teacher" | "participant";
 }
 
@@ -10,7 +11,7 @@ const HISTORY_KEY = "network-room-lab.session-history.v1";
 const TAB_STORAGE_KEY = "network-room-lab.tab-session.v1";
 
 function isSession(value: unknown): value is AppSession {
-  return Boolean(value && typeof value === "object" && "code" in value && typeof value.code === "string" && "token" in value && typeof value.token === "string" && "mode" in value && (value.mode === "teacher" || value.mode === "participant"));
+  return Boolean(value && typeof value === "object" && (!("lastActivity" in value) || typeof value.lastActivity === "string") && "code" in value && typeof value.code === "string" && "token" in value && typeof value.token === "string" && "mode" in value && (value.mode === "teacher" || value.mode === "participant"));
 }
 
 export function readSessionHistory(): AppSession[] {
@@ -81,9 +82,9 @@ export function saveSession(session: AppSession, updateUrl = true): void {
   }
 }
 
-export function clearSession(): void {
+export function clearSession(lastActivity?: string): void {
   const current = readSession();
-  if (current) rememberSession(current);
+  if (current) rememberSession(lastActivity ? { ...current, lastActivity } : current);
   rememberTab(null);
   try {
     const latest: unknown = JSON.parse(localRooms.getItem(STORAGE_KEY) ?? "null");
@@ -91,5 +92,6 @@ export function clearSession(): void {
   } catch { /* Do not remove another tab's storage as a side effect of leaving. */ }
   const url = new URL(window.location.href);
   url.search = "";
+  url.hash = "";
   window.history.replaceState(null, "", url);
 }
